@@ -5046,6 +5046,7 @@ void main() {
   const handlerAudio = /*@inline:data/handler-audio.json*/ null;
 
   const playerAkAudio = /*@inline:data/player-ak-audio.json*/ null;
+  const saltlineVictoryTrack = /*@base64:data/saltline-victory.m4a*/ null;
 
   function playerAkSample(name) {
     return (rate, random, variant) => Float32Array.from(
@@ -6878,6 +6879,29 @@ void main() {
     (H.world.connect(S), H.near.connect(S), H.amb.connect(S), H.dry.connect(A));
     let O = m(1);
     (H.music.connect(O), O.connect(A));
+    let victoryMusic = null,
+      victoryMusicGain = null,
+      victoryMusicReady = false,
+      victoryMusicLevel = 0;
+    try {
+      const element = document.createElement("audio");
+      if (element.canPlayType('audio/mp4; codecs="mp4a.40.2"')) {
+        element.preload = "auto";
+        element.loop = true;
+        element.src = `data:audio/mp4;base64,${saltlineVictoryTrack}`;
+        victoryMusicGain = m(0);
+        e.createMediaElementSource(element).connect(victoryMusicGain);
+        victoryMusicGain.connect(H.music);
+        element.addEventListener("canplay", () => { victoryMusicReady = true; });
+        element.addEventListener("error", () => {
+          victoryMusicReady = false;
+          console.warn("[audio] custom background track could not be decoded");
+        });
+        victoryMusic = element;
+      }
+    } catch (error) {
+      console.warn("[audio] custom background track unavailable", error);
+    }
     let q = m(1),
       U = m(1),
       T = m(0),
@@ -7229,7 +7253,7 @@ void main() {
       ((Xe.on = !0), (Xe.t0 = te));
     }
     function we(te) {
-      return ee === "title"
+      const gains = ee === "title"
         ? [0.85, 0, 0, 0, 0.9]
         : ee === "intro"
           ? [0.8, 0, 0, 0, 0.6]
@@ -7244,6 +7268,13 @@ void main() {
                   Pv(0.62, 1, te) * 0.8,
                   0,
                 ];
+      if (victoryMusicReady) {
+        gains[1] *= .06;
+        gains[2] *= .05;
+        gains[3] *= .06;
+        gains[4] *= .08;
+      }
+      return gains;
     }
     function be(te) {
       Go[te].music && Me();
@@ -7823,6 +7854,15 @@ void main() {
         }
         (ee === "complete" && Zo(),
           ee === "paused" ? (ue = !0) : he === "paused" && (ue = !1));
+        if (victoryMusic) {
+          if (["intro", "playing", "dead", "complete"].includes(ee)) {
+            const pending = victoryMusic.play();
+            pending?.catch((error) => console.warn("[audio] background music playback failed", error));
+          } else {
+            victoryMusic.pause();
+            if (ee === "title") victoryMusic.currentTime = 0;
+          }
+        }
       }));
     function yr() {
       if ((($ = !0), e.state !== "running" && e.state !== "closed"))
@@ -7830,6 +7870,10 @@ void main() {
           let te = e.resume();
           te && te.catch && te.catch(() => {});
         } catch {}
+      if (victoryMusic && !["title", "paused"].includes(ee) && victoryMusic.paused) {
+        const pending = victoryMusic.play();
+        pending?.catch(() => {});
+      }
     }
     if (typeof window < "u" && !t) {
       let te = () => {
@@ -7950,6 +7994,15 @@ void main() {
           let Ot = Xe.layers[tm[gt]];
           ((Ot.c += (De[gt] - Ot.c) * it), (Ot.g.gain.value = Ot.c));
         }
+      }
+      if (victoryMusicGain) {
+        const target = !victoryMusicReady ? 0
+          : ee === "intro" ? .52
+          : ee === "playing" ? .55 + .08 * L
+          : ee === "complete" ? .42
+          : ee === "dead" ? .22 : 0;
+        victoryMusicLevel += (target - victoryMusicLevel) * ye(2);
+        victoryMusicGain.gain.value = victoryMusicLevel;
       }
       for (let De of We)
         ((De.vC += (De.vT - De.vC) * ye(4)),

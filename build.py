@@ -7,7 +7,7 @@
 Các file trong js/ là các MẢNH của cùng một IIFE (chung scope, tên biến đã bị
 minify), nên phải ghép đúng thứ tự tên file (00, 10, 20 ...). Không import/export.
 """
-import sys, pathlib
+import base64, sys, pathlib
 
 root = pathlib.Path(__file__).parent
 out = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else root / "dist" / "saltline-stadium.html"
@@ -24,6 +24,16 @@ while "/*@inline:" in js:
     end = b + 2 + len(" null")
     assert js[b + 2:end] == " null", "marker phải có dạng /*@inline:path*/ null"
     js = js[:a] + read(path) + js[end:]
+
+# nhúng asset nhị phân dưới dạng base64: /*@base64:path*/ null
+while "/*@base64:" in js:
+    a = js.index("/*@base64:")
+    b = js.index("*/", a)
+    path = js[a + len("/*@base64:"):b]
+    end = b + 2 + len(" null")
+    assert js[b + 2:end] == " null", "marker phải có dạng /*@base64:path*/ null"
+    encoded = base64.b64encode((root / path).read_bytes()).decode("ascii")
+    js = js[:a] + '"' + encoded + '"' + js[end:]
 
 html = read("index.template.html").replace("{{CSS}}", read("css/ui.css")).replace("{{JS}}", js)
 
