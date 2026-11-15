@@ -5052,6 +5052,63 @@ void main() {
       new Int16Array(assetBytes(playerAkAudio[name][variant])), value => value / 32768);
   }
 
+  // Original close-mic layers to give the existing captured/processed assets
+  // a more distinct, heavy-mechanical character without replacing their detail.
+  function riflePunch(rate, random) {
+    const length = 0.19;
+    const out = new Float32Array(Math.round(rate * length));
+    let phase = 0, lowNoise = 0, crackNoise = 0;
+    for (let n = 0; n < out.length; n++) {
+      const t = n / rate;
+      const lowEnv = Math.exp(-t * 24) * Math.min(1, t / 0.0015);
+      const crackEnv = Math.exp(-t * 145) * Math.min(1, t / 0.00035);
+      phase += (104 - 34 * Math.min(1, t / 0.12)) / rate;
+      phase -= Math.floor(phase);
+      const white = random() * 2 - 1;
+      lowNoise += (white - lowNoise) * 0.075;
+      crackNoise += (white - crackNoise) * 0.72;
+      const sub = Math.sin(phase * Math.PI * 2) * lowEnv;
+      out[n] = Math.tanh(sub * 0.72 + lowNoise * lowEnv * 0.34 +
+        (white - crackNoise * 0.82) * crackEnv * 0.3);
+    }
+    return out;
+  }
+
+  function machineCreatureCall(rate, random, kind, variant = 0) {
+    const duration = kind === "raptor" ? 1.05 : 1.75;
+    const out = new Float32Array(Math.round(rate * duration));
+    let phaseA = random(), phaseB = random(), low = 0, mid = 0, grit = 0;
+    for (let n = 0; n < out.length; n++) {
+      const t = n / rate, p = t / duration;
+      const attack = Math.min(1, t / (kind === "raptor" ? 0.025 : 0.1));
+      const release = Math.min(1, (1 - p) / (kind === "raptor" ? 0.23 : 0.32));
+      const env = attack * release * (0.72 + 0.28 * Math.sin(Math.PI * p));
+      const white = random() * 2 - 1;
+      low += (white - low) * 0.025;
+      mid += (white - mid) * 0.16;
+      grit += (white - grit) * 0.55;
+
+      if (kind === "raptor") {
+        const f0 = (variant ? 238 : 276) * Math.exp(-p * 1.25) + 58;
+        phaseA += f0 / rate;
+        phaseB += (f0 * 2.73 + 14 * Math.sin(t * 9)) / rate;
+      } else {
+        const f0 = (variant ? 82 : 72) * Math.exp(-p * 0.5) + 34;
+        phaseA += f0 / rate;
+        phaseB += (f0 * 1.47 + 3 * Math.sin(t * 4.5)) / rate;
+      }
+      phaseA -= Math.floor(phaseA); phaseB -= Math.floor(phaseB);
+      const fundamental = Math.sin(phaseA * Math.PI * 2);
+      const harmonic = Math.sin(phaseB * Math.PI * 2);
+      const metal = Math.sin(phaseB * Math.PI * 6 + Math.sin(t * 17) * 0.7);
+      const voice = kind === "raptor"
+        ? fundamental * 0.27 + harmonic * 0.16 + (mid - low) * 0.31 + metal * 0.08 + (grit - mid) * 0.14
+        : fundamental * 0.48 + harmonic * 0.2 + low * 0.32 + (mid - low) * 0.13 + metal * 0.1;
+      out[n] = Math.tanh(voice * env * 1.9);
+    }
+    return out;
+  }
+
   function gigaFireNoise(rate, random) {
     const sound = Qn(rate, 4, random);
     const hiss = Qn(rate, 4, random);
@@ -6039,8 +6096,10 @@ void main() {
       ankylo_spawn: { gen: mechaSample("ankylo_spawn"), n: 1, sr: 24000, peak: .9, bus: "world", max: 3, pri: 8, ref: 21, boot: true },
       ankylo_small_spawn: { gen: mechaSample("ankylo_small_spawn"), n: 1, sr: 24000, peak: .8, bus: "world", max: 4, pri: 6, ref: 12, boot: true },
       ankylo_death: { gen: mechaSample("ankylo_death"), n: 1, sr: 24000, peak: .94, bus: "world", max: 3, pri: 9, ref: 21, boot: true },
+      ankylo_vocal: { gen: (rate, random, variant) => machineCreatureCall(rate, random, "ankylo", variant), n: 2, sr: Xn, peak: .8, bus: "world", max: 2, pri: 7, ref: 14, boot: true },
       raptor_spawn: { gen: mechaSample("raptor_spawn"), n: 1, sr: 24000, peak: .86, bus: "world", max: 3, pri: 7, ref: 17, boot: true },
       raptor_death: { gen: mechaSample("raptor_death"), n: 1, sr: 24000, peak: .9, bus: "world", max: 3, pri: 8, ref: 17, boot: true },
+      raptor_vocal: { gen: (rate, random, variant) => machineCreatureCall(rate, random, "raptor", variant), n: 2, sr: Xn, peak: .78, bus: "world", max: 2, pri: 8, ref: 12, boot: true },
       sentry_shot: {
         gen: () => Float32Array.from(new Int16Array(assetBytes(sentryShotAudio)), sample => sample / 32768),
         n: 1, sr: Xn, peak: .9, bus: "world", max: 4, pri: 7, ref: 7, boot: true,
@@ -6055,6 +6114,7 @@ void main() {
         pri: 9,
         boot: 1,
       },
+      rifle_punch: { gen: riflePunch, n: 2, sr: Xn, peak: .48, bus: "near", max: 3, pri: 8, boot: true },
       player_magin: { gen: playerAkSample("player_magin"), n: 1, sr: Xn, peak: .72, bus: "near", max: 1, pri: 8, boot: true },
       player_jump_grunt: { gen: playerAkSample("player_jump_grunt"), n: 2, sr: Xn, peak: .85, bus: "dry", max: 1, pri: 8, boot: true },
       player_pain_grunt: { gen: playerAkSample("player_pain_grunt"), n: 3, sr: Xn, peak: .9, bus: "dry", max: 1, pri: 9, boot: true },
@@ -7403,6 +7463,7 @@ void main() {
     }
     (ln("weapon:fire", () => {
       ze("rifle_shot", { variant: Math.floor(s() * 3), gain: 1, jitter: .012 });
+      ze("rifle_punch", { variant: Math.floor(s() * 2), gain: .72, jitter: .006 });
       let te = e.currentTime;
       ((le = te),
         te - R > 0.28 && fo(1),
@@ -7533,9 +7594,10 @@ void main() {
           });
         }
       }),
-      ln("raptor:charge", ({ pos }) => ze("telegraph", {
-        pos, variant: 1, pitch: .58, gain: .9, ref: 13, jitter: 0,
-      })),
+      ln("raptor:charge", ({ pos }) => {
+        ze("telegraph", { pos, variant: 1, pitch: .58, gain: .76, ref: 13, jitter: 0 });
+        ze("raptor_vocal", { pos, variant: Math.floor(s() * 2), gain: .92, ref: 12, jitter: .018 });
+      }),
       ln("enemy:alert", (te) => {
         Y = Math.max(Y, 0.6);
         let he = e.currentTime;
@@ -7547,6 +7609,15 @@ void main() {
           variant: pe.type === "hound" ? 1 : 0,
           gain: 0.9,
         });
+        if (pe.type === "hound" && !te.noise) {
+          ze("ankylo_vocal", {
+            pos: Hn(pe.pos) || Hn(te.pos),
+            variant: Math.floor(s() * 2),
+            gain: .9,
+            ref: 14,
+            jitter: .03,
+          });
+        }
       }),
       ln("enemy:fire", (te) => {
         let he = te.type || (te.enemy && te.enemy.type),
