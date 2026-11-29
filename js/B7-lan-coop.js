@@ -126,7 +126,7 @@
     function loadAlly(triplet) {
       if (avatars.has(triplet) || pendingAvatars.has(triplet)) return;
       pendingAvatars.add(triplet);
-      const create = triplet ? createTripleTCoopAvatar : createRavenCoopAvatar;
+      const create = triplet ? createTripleTCoopAvatar : createHeroineCoopAvatar;
       create().then(model => {
         if (!triplet) model.root.scale.setScalar(1.312);
         model.root.visible = false;

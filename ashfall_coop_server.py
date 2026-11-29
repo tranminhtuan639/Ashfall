@@ -131,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         # RAVEN_COOP_AVATAR
         asset_path = urlsplit(self.path).path
-        if asset_path in ("/assets/raven-coop.glb", "/assets/m416-red-dot.glb", "/assets/triple-t-coop.glb"):
+        if asset_path in ("/assets/raven-coop.glb", "/assets/m416-red-dot.glb", "/assets/triple-t-coop.glb", "/assets/heroine-coop.glb"):
             asset = Path(__file__).resolve().parent / "assets" / Path(asset_path).name
             try:
                 with asset.open("rb") as content:
