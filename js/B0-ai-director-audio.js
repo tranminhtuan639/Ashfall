@@ -1831,7 +1831,7 @@
         Te = ve % 15 === 0;
       ((o += `<i class="${_e ? "mj" : Te ? "md" : "mn"}" style="left:${ce}px"></i>`),
         _e
-          ? (o += `<b class="${ve % 90 === 0 ? "card" : "ic"}" style="left:${ce}px">${GC[ve]}</b>`)
+          ? (o += `<b class="${ve % 90 === 0 ? "card" : "ic"}" style="left:${ce}px">${compassLabel(ve)}</b>`)
           : ve % 15 === 0 &&
             (o += `<b class="num" style="left:${ce}px">${String(ve).padStart(3, "0")}</b>`));
     }
@@ -2023,7 +2023,7 @@
         if (value != null) transportHealth.querySelector("i").style.transform = "scaleX(" + (value / 100) + ")";
       },
       setObjective(k) {
-        ((k = k || ""),
+        ((k = trText(k || "")),
           k !== re &&
             ((re = k),
             ($ = 0),
@@ -2081,6 +2081,7 @@
         });
       },
       setPrompt(k, ce = 0, mode = "hold") {
+        k = trText(k);
         let ve = !!k;
         i.input.setPrompt?.(ve && mode !== "status");
         if (
@@ -2093,7 +2094,7 @@
         const hold = mode === "hold";
         promptRing.style.display = _.style.display = hold ? "" : "none";
         let _e = mode === "status" ? "" : i.input.touch
-          ? "DÙNG"
+          ? L("DÙNG", "USE")
           : i.input.gamepad && !i.input.locked
             ? "Y"
             : "E";
@@ -2101,7 +2102,7 @@
           ((X.promptKey = _e),
           (_.textContent = _e),
           _.classList.toggle("wide", _e.length > 1));
-        let Te = mode === "status" ? k : mode === "press" ? `[${_e}] ${k}` : `Giữ ${_e} \u2014 ${k}`;
+        let Te = mode === "status" ? k : mode === "press" ? `[${_e}] ${k}` : `${L("Giữ", "Hold")} ${_e} \u2014 ${k}`;
         Te !== X.promptText && ((X.promptText = Te), (M.textContent = Te));
         let Pe = Math.round(ce * 200) / 200;
         Pe !== X.promptT &&
@@ -2112,7 +2113,7 @@
       radio(k, ce = 4.5, voice = null) {
         // UPDATE_V2: bỏ lồng tiếng, chỉ hiện phụ đề (gõ chữ dần) đủ lâu để đọc.
         k && me.push({
-          text: k,
+          text: trText(k),
           secs: ASHFALL_NO_VOICE ? Math.max(ce, subtitleSeconds(k)) : ce,
           voice: ASHFALL_NO_VOICE ? null : voice,
         });
@@ -2456,7 +2457,6 @@
 
     <section class="m-screen m-title" data-s="title" aria-label="Ashfall — menu chính">
       <div class="m-title-main">
-        <div class="af-eyebrow"><span class="af-tag">Cập nhật V2</span><span>Chiến dịch 4 màn · Đấu trường</span></div>
         <h1 class="ashfall-title"><span>Đấu trường tro tàn</span>Ashfall</h1>
         <p class="ashfall-brief">Bảo vệ xe vận tải. Sống sót qua bốn màn. Hạ gục Spinosaurus Đầu Đàn.</p>
         <div class="af-hero" data-f="hero">
@@ -2471,30 +2471,18 @@
           <button class="btn" data-act="controls">Điều khiển</button>
           <button class="btn" data-act="intel">Tình báo</button>
         </nav>
+        <ol class="af-route" aria-label="Lộ trình chiến dịch">
+          <li><b>1</b>Bầy Raptor</li><li><b>2</b>Ankylo cơ giới</li><li><b>3</b>Hỏa ngục Giga</li><li class="boss"><b>4</b>Spinosaurus Đầu Đàn</li>
+        </ol>
         <p class="af-diff" data-f="title-diff"></p>
         <button class="btn small ashfall-audio" data-act="audio" hidden>Bật âm thanh</button>
         <p class="m-note">Dựa trên <strong>Saltline</strong> của Felix Rieseberg</p>
       </div>
-      <aside class="af-route" aria-label="Lộ trình chiến dịch">
-        <h2>Lộ trình chiến dịch</h2>
-        <ol>
-          <li><b>01</b><div><strong>Bầy Raptor</strong><span>Chặn lũ Raptor cảm tử trước khi chúng lao vào xe vận tải.</span></div></li>
-          <li><b>02</b><div><strong>Ankylo cơ giới</strong><span>Phá tháp súng trên lưng, cẩn thận khi chúng tách đàn.</span></div></li>
-          <li><b>03</b><div><strong>Hỏa ngục Giga</strong><span>Giga phun lửa tầm xa, cắn ở tầm gần. Đừng để bị kẹp.</span></div></li>
-          <li><b>04</b><div><strong>Spinosaurus Đầu Đàn</strong><span>Trùm cuối: gọi viện binh, phun lửa và bắn tia sét.</span></div></li>
-        </ol>
-        <dl class="af-keys">
-          <div><dt>Bắn / Ngắm</dt><dd>Chuột trái / phải</dd></div>
-          <div><dt>Súng máy</dt><dd><kbd>1</kbd></dd></div>
-          <div><dt>Kỹ năng</dt><dd><kbd>Q</kbd></dd></div>
-          <div><dt>Tiếp đạn</dt><dd><kbd>E</kbd></dd></div>
-        </dl>
-      </aside>
     </section>
 
     <section class="m-screen m-card" data-s="paused" aria-label="Tạm dừng">
       <div class="m-k">Chiến dịch đang tạm hoãn</div>
-      <h2 class="m-h">Tạm dừng</h2>
+      <h2 class="m-h">Đã tạm dừng</h2>
       <p class="m-line" data-f="lookmode"></p>
       <div class="m-actions col">
         <button class="btn primary" data-act="resume">Tiếp tục</button>
@@ -2548,7 +2536,9 @@
         <div class="row"><label for="s-fov">Góc nhìn (FOV)</label><div class="slider"><input id="s-fov" type="range" min="60" max="95" step="1"><output data-o="fov"></output></div></div>
         <div class="row" data-row="fs"><label id="l-fs">Hiển thị</label><button class="btn small" data-act="fullscreen" aria-labelledby="l-fs fs-t"><span id="fs-t">Bật toàn màn hình</span></button></div>
         <p class="panel-note" data-f="qnote"></p>
-        <p class="panel-note">Lời thoại không lồng tiếng — toàn bộ hiển thị bằng phụ đề tiếng Việt.</p>
+        <div class="row"><label id="l-lang">Ngôn ngữ</label>
+          <div class="seg" role="group" aria-labelledby="l-lang"><button data-lang="vi" aria-pressed="false">Tiếng Việt</button><button data-lang="en" aria-pressed="false">English</button></div></div>
+        <p class="panel-note">${L("Tiếng Việt: không lồng tiếng, lời thoại hiện bằng phụ đề tiếng Việt.", "English: original English voice-over with English subtitles.")} ${L("Đổi ngôn ngữ sẽ tải lại trang và đưa bạn về màn hình bắt đầu.", "Changing the language reloads the page and returns you to the start screen.")}</p>
       </div>
       <div class="panel-b" data-pane="controls" hidden>
         <h3>Bàn phím \xB7 Chuột</h3>${$C}
@@ -2628,6 +2618,7 @@
       let U = n.quality === "auto" ? i.quality && i.quality.name : n.quality;
       for (let D of r("[data-q]"))
         D.setAttribute("aria-pressed", String(D.dataset.q === U));
+      for (const button of r("[data-lang]")) button.setAttribute("aria-pressed", String(button.dataset.lang === ASHFALL_LANG));
       for (const button of r("[data-difficulty]")) {
         button.setAttribute("aria-pressed", String(button.dataset.difficulty === n.difficulty));
       }
@@ -2731,6 +2722,10 @@
         n.difficulty = T.dataset.difficulty;
         g();
         Wf(n);
+        return;
+      }
+      if (T.dataset.lang) {
+        if (T.dataset.lang !== ASHFALL_LANG) setAshfallLang(T.dataset.lang, true);
         return;
       }
       if (T.dataset.tab) {

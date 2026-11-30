@@ -58,10 +58,11 @@
       extract: "Mục tiêu đã bị tiêu diệt! Làm tốt lắm, binh nhì. Quay về xe và nhấn [2] để rút lui!",
     };
     function radio(key) {
-      // UPDATE_V2: không lồng tiếng — chỉ hiện phụ đề tiếng Việt, thời gian theo độ dài câu.
-      const seconds = subtitleSeconds(lines[key]);
-      coOp?.radio(lines[key], seconds, null);
-      hud.radio(lines[key], seconds, null);
+      // UPDATE_V2: tiếng Anh phát giọng gốc kèm phụ đề; tiếng Việt chỉ hiện phụ đề (hud.radio tự bỏ giọng).
+      const clip = key === "firstCall" ? null : key === "purple" ? gigaDuoVoice : handlerAudio[key];
+      const seconds = clip ? clip.seconds + .25 : subtitleSeconds(lines[key]);
+      coOp?.radio(lines[key], seconds, clip ? key : null);
+      hud.radio(lines[key], seconds, clip ? key : null);
     }
     function queueReinforcements(specs, line) {
       // SPINO_BOUND_GIGAS_V1: only the pair summoned at half health.

@@ -144,22 +144,14 @@
     const hand = rig.getObjectByName("mixamorig:RightHand");
     const palm = rig.getObjectByName("mixamorig:RightHandMiddle1");
     if (hand && palm) {
-      const dark = new lt.MeshStandardMaterial({ color: 0x20262b, roughness: .55, metalness: .5 });
-      const gun = new lt.Group();
-      const body = new lt.Mesh(new lt.BoxGeometry(.07, .09, .78), dark);
-      body.position.set(0, 0, .22);
-      const barrel = new lt.Mesh(new lt.CylinderGeometry(.014, .014, .38, 8), dark);
-      barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, .015, .68);
-      const magazine = new lt.Mesh(new lt.BoxGeometry(.05, .17, .08), dark);
-      magazine.position.set(0, -.12, .18);
-      gun.add(body, barrel, magazine);
-      gun.scale.setScalar(.85);
+      // UPDATE_V2: model M416 Băng đầy đủ (thay khẩu súng hộp tối màu khó nhìn thấy).
+      const gun = buildHeroineM416();
       gun.position.set(0, .043, -.05); // tay cầm nằm tại gốc của rifle
       rifle.add(gun);
-      // Bone ở đơn vị cm * 0.01 của armature -> bù lại để súng ra đúng mét.
-      rifle.scale.setScalar(1 / (.01 * scale));
       hand.add(rifle);
+      // Bù tỉ lệ của bone (armature Mixamo thường là cm * 0.01) để súng ra đúng kích thước mét.
+      rig.updateMatrixWorld(true);
+      rifle.scale.setScalar(1 / hand.getWorldScale(new lt.Vector3()).x);
       // Ở tư thế đứng yên, xoay súng để nòng chĩa về phía trước (-Z) và đặt tại lòng bàn tay.
       const handRotation = hand.getWorldQuaternion(new lt.Quaternion());
       rifle.quaternion.copy(handRotation.invert()).multiply(new lt.Quaternion(0, 1, 0, 0));
@@ -187,4 +179,50 @@
       root.rotation.y = state.yaw;
     }
     return { root, update, rifle };
+  }
+
+  // UPDATE_V2: M416 Băng cho model nữ (đồng đội nhìn thấy). Trục súng: +Z là nòng, +Y hướng lên,
+  // gốc toạ độ nằm ở tay cầm. Màu băng sáng + kim loại tối để dễ nhận ra trong đấu trường.
+  function buildHeroineM416() {
+    const gun = new lt.Group();
+    gun.name = "HeroineM416";
+    const metal = new lt.MeshStandardMaterial({ color: 0x2b3238, roughness: .42, metalness: .75 });
+    const polymer = new lt.MeshStandardMaterial({ color: 0x1b1f23, roughness: .8, metalness: .1 });
+    const ice = new lt.MeshStandardMaterial({
+      color: 0x9fdcf2, emissive: 0x1f6f8f, emissiveIntensity: .45, roughness: .28, metalness: .2,
+    });
+    const glow = new lt.MeshBasicMaterial({ color: 0xff3825, toneMapped: false });
+    const part = (geometry, material, x, y, z, rx = 0) => {
+      const mesh = new lt.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.rotation.x = rx;
+      mesh.castShadow = true;
+      gun.add(mesh);
+      return mesh;
+    };
+    const box = (w, h, d) => new lt.BoxGeometry(w, h, d);
+    const tube = (r, len, seg = 12) => new lt.CylinderGeometry(r, r, len, seg);
+    // thân trên / dưới
+    part(box(.058, .062, .34), metal, 0, .05, .06);
+    part(box(.054, .05, .2), metal, 0, .005, .02);
+    // ray Picatinny + ống ngắm red dot
+    part(box(.03, .012, .36), polymer, 0, .088, .08);
+    part(box(.05, .05, .07), metal, 0, .12, .04);
+    part(tube(.022, .05, 16), polymer, 0, .125, .04, Math.PI / 2);
+    part(new lt.CircleGeometry(.006, 12), glow, 0, .125, .066);
+    // ốp lót tay băng + nòng + loa che lửa
+    part(box(.066, .066, .26), ice, 0, .045, .36);
+    part(tube(.011, .2), metal, 0, .05, .58, Math.PI / 2);
+    part(tube(.016, .06), polymer, 0, .05, .7, Math.PI / 2);
+    // băng đạn cong, tay cầm, cò
+    const mag = part(box(.036, .17, .07), ice, 0, -.08, .13);
+    mag.rotation.x = -.22;
+    const grip = part(box(.036, .11, .05), polymer, 0, -.045, -.04);
+    grip.rotation.x = .28;
+    part(box(.012, .03, .04), metal, 0, -.02, .03);
+    // ống báng + báng băng
+    part(tube(.014, .16), metal, 0, .05, -.17, Math.PI / 2);
+    part(box(.05, .1, .13), ice, 0, .03, -.3);
+    part(box(.054, .11, .02), polymer, 0, .028, -.37);
+    return gun;
   }
