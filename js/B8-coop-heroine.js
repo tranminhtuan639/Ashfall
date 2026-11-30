@@ -144,9 +144,14 @@
     const hand = rig.getObjectByName("mixamorig:RightHand");
     const palm = rig.getObjectByName("mixamorig:RightHandMiddle1");
     if (hand && palm) {
-      // UPDATE_V2: model M416 Băng đầy đủ (thay khẩu súng hộp tối màu khó nhìn thấy).
-      const gun = buildHeroineM416();
-      gun.position.set(0, .043, -.05); // tay cầm nằm tại gốc của rifle
+      // UPDATE_V2: model M416 thật (tách từ súng của Raven, assets/m416-ice.glb).
+      // Nếu tải lỗi thì dùng khẩu dựng bằng khối làm dự phòng.
+      const gun = await loadHeroineM416().catch(error => {
+        console.warn("[Ashfall co-op] M416 model unavailable, using fallback", error);
+        const fallback = buildHeroineM416();
+        fallback.position.set(0, .043, -.05);
+        return fallback;
+      });
       rifle.add(gun);
       hand.add(rifle);
       // Bù tỉ lệ của bone (armature Mixamo thường là cm * 0.01) để súng ra đúng kích thước mét.
@@ -224,5 +229,79 @@
     part(tube(.014, .16), metal, 0, .05, -.17, Math.PI / 2);
     part(box(.05, .1, .13), ice, 0, .03, -.3);
     part(box(.054, .11, .02), polymer, 0, .028, -.37);
+    return gun;
+  }
+
+  // UPDATE_V2: tải M416 thật cho model nữ. Trong file GLB nòng súng hướng +X, +Y hướng lên;
+  // đổi sang quy ước của rifle (+Z là nòng, gốc ở tay cầm) và thu về chiều dài ~0.88 m.
+  let heroineM416Data;
+  async function loadHeroineM416() {
+    heroineM416Data ||= (async () => {
+      const response = await fetch("./assets/m416-ice.glb");
+      if (!response.ok) throw new Error("M416 asset unavailable");
+      const buffer = await response.arrayBuffer();
+      const view = new DataView(buffer);
+      if (view.getUint32(0, true) !== 0x46546c67) throw new Error("Invalid M416 GLB");
+      const jsonSize = view.getUint32(12, true);
+      const data = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jsonSize)));
+      const binary = 20 + jsonSize + 8;
+      const types = { 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
+      const sizes = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+      const accessor = index => {
+        const a = data.accessors[index], v = data.bufferViews[a.bufferView];
+        const Type = types[a.componentType];
+        return new Type(buffer.slice(binary + v.byteOffset, binary + v.byteOffset + v.byteLength), 0, a.count * sizes[a.type]);
+      };
+      const textures = await Promise.all(data.textures.map(async texture => {
+        const image = data.images[texture.source], v = data.bufferViews[image.bufferView];
+        const bitmap = await createImageBitmap(new Blob([new Uint8Array(buffer, binary + v.byteOffset, v.byteLength)],
+          { type: image.mimeType }));
+        const map = new lt.Texture(bitmap);
+        map.flipY = false;
+        map.wrapS = map.wrapT = lt.RepeatWrapping;
+        map.anisotropy = 4;
+        map.needsUpdate = true;
+        return map;
+      }));
+      const materials = data.materials.map(m => {
+        const pbr = m.pbrMetallicRoughness || {};
+        const map = textures[pbr.baseColorTexture?.index];
+        if (map) map.colorSpace = lt.SRGBColorSpace;
+        const mr = textures[pbr.metallicRoughnessTexture?.index];
+        return new lt.MeshStandardMaterial({
+          map, normalMap: textures[m.normalTexture?.index], roughnessMap: mr, metalnessMap: mr,
+          roughness: 1, metalness: 1, side: m.doubleSided ? lt.DoubleSide : lt.FrontSide,
+        });
+      });
+      const meshes = data.nodes.filter(node => node.mesh != null).map(node => {
+        const primitive = data.meshes[node.mesh].primitives[0];
+        const geometry = new lt.BufferGeometry();
+        geometry.setAttribute("position", new lt.BufferAttribute(accessor(primitive.attributes.POSITION), 3));
+        geometry.setAttribute("normal", new lt.BufferAttribute(accessor(primitive.attributes.NORMAL), 3));
+        geometry.setAttribute("uv", new lt.BufferAttribute(accessor(primitive.attributes.TEXCOORD_0), 2));
+        if (primitive.indices != null) geometry.setIndex(new lt.BufferAttribute(accessor(primitive.indices), 1));
+        return { name: node.name, geometry, material: materials[primitive.material] };
+      });
+      return meshes;
+    })().catch(error => {
+      heroineM416Data = null;
+      throw error;
+    });
+    const parts = await heroineM416Data;
+    const gun = new lt.Group();
+    gun.name = "HeroineM416";
+    const model = new lt.Group();
+    for (const part of parts) {
+      const mesh = new lt.Mesh(part.geometry, part.material);
+      mesh.name = part.name;
+      mesh.castShadow = true;
+      model.add(mesh);
+    }
+    model.rotation.y = -Math.PI / 2; // +X (nòng) -> +Z
+    model.scale.setScalar(.74);
+    // Điểm tay cầm trong toạ độ của file GLB -> đưa về gốc rifle.
+    const grip = new lt.Vector3(-.1, .1, 0).applyEuler(model.rotation).multiplyScalar(.74);
+    model.position.copy(grip).negate();
+    gun.add(model);
     return gun;
   }

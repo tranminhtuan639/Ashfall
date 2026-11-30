@@ -74,7 +74,7 @@
         if (stopped || !renderer) return;
         const dt = Math.min(.05, (now - last) / 1000);
         last = now;
-        state.yaw = Math.PI + Math.sin(now / 1000 * .7) * .55;
+        state.yaw = Math.PI + now / 1000 * .55; // xoay tròn để thấy cả súng
         model.update(dt, state);
         const ratio = renderer.getPixelRatio();
         if (canvas.width !== Math.round((canvas.clientWidth || 240) * ratio) ||
