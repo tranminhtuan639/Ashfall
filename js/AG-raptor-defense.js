@@ -106,10 +106,10 @@
       const missing = weapon.reserveCapacity - weapon.reserve;
       if (missing > 0 && input.pressed("interact")) {
         weapon.addAmmo(missing);
-        hud.message("Đã tiếp đầy đạn dự trữ", 1.5);
+        hud.message("Reserve ammo refilled", 1.5);
       }
-      if (weapon.reserve >= weapon.reserveCapacity) hud.setPrompt("Đạn đã đầy", 0, "status");
-      else hud.setPrompt("Tiếp đạn", 0, "press");
+      if (weapon.reserve >= weapon.reserveCapacity) hud.setPrompt("Ammo full", 0, "status");
+      else hud.setPrompt("Resupply ammo", 0, "press");
     }
 
     const transport = {

@@ -41,7 +41,7 @@
     campaignGame.hud = campaignHud;
     const campaign = game.campaign = createArenaCampaign(campaignGame, () => { phase = "victory"; }, () => {
       phase = "defeat";
-      reason = "Xe vận tải đã bị phá hủy";
+      reason = "Transport destroyed";
     }, {
       alive: () => player.alive || remote.alive,
       radio: (line, seconds, clip) => send({ type: "radio", line, seconds, clip }),
@@ -100,6 +100,7 @@
         this.alive = this.health > 0;
         this.hurtAt = performance.now();
         this.hit++;
+        if (!this.alive) game.audio?.play?.("death", { gain: 1, jitter: 0 });
       },
     };
     const avatar = new lt.Group(), indicator = new lt.Group();
@@ -144,6 +145,72 @@
     });
 
     const session = { state: "title", update, start() {} };
+    let menuOpen = false, hostPaused = false, peerJoined = null;
+    const menu = pM(game, { resume: closeMenu, "leave-room": confirmLeave });
+    menu.applySettings();
+    menu.root.querySelector("#l-difficulty").closest(".row").hidden = true;
+    menu.root.querySelector('[data-f="difficulty-note"]').hidden = true;
+
+    function syncPause() {
+      const state = hostPaused ? "paused" : "playing";
+      const running = phase === "entry" || phase === "active";
+      if (running && session.state !== state) {
+        session.state = state;
+        game.events.emit("game:state", { state });
+      }
+      player.enabled = running && !menuOpen && !hostPaused && player.alive;
+      input.setGameplay?.(player.enabled);
+      if (!player.enabled) input.exitLock?.();
+    }
+    function menuStatus() {
+      menu.setLookMode(hostPaused ? (role === "host" ? "Match paused for both players." : "Paused by host.") :
+        phase === "entry" || phase === "active" ? "Match is still running." : "");
+    }
+    function openMenu() {
+      menuOpen = true;
+      if (role === "host" && (phase === "entry" || phase === "active")) hostPaused = true;
+      syncPause();
+      menuStatus();
+      menu.show("paused");
+    }
+    function closeMenu() {
+      menuOpen = false;
+      if (role === "host") hostPaused = false;
+      menu.show("none");
+      syncPause();
+      if (player.enabled) input.requestLock?.();
+    }
+    let leaving = false;
+    async function confirmLeave() {
+      if (leaving || !credentials) return;
+      const message = role === "host" ? "Leave and close the room for both players?" : "Leave this room?";
+      if (!window.confirm(message)) return;
+      const epoch = generation;
+      leaving = true;
+      try {
+        await api("leave", { ...credentials, intent: "leave-button" });
+        if (epoch === generation) leave();
+      } catch (error) {
+        if (epoch !== generation) return;
+        if (error.status === 403 || error.status === 404 || error.status === 410) leave();
+        else if (menuOpen) menu.setLookMode("Could not leave the room. Try again.");
+        else status.textContent = "Could not leave the room. Try again.";
+      } finally {
+        leaving = false;
+      }
+    }
+    window.addEventListener("keydown", event => {
+      if (!connected || event.repeat) return;
+      if (event.code === "Tab" && !event.shiftKey && !menuOpen) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        openMenu();
+      } else if (event.code === "Escape" && menuOpen && !menu.panelOpen) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        closeMenu();
+      }
+    }, true);
     let role, credentials, generation = 0, outbound = [], poseOut = null, worldQueue = [], connected = false, lanPing = 0;
     let lastPoll = 0, retrySince = null, peerActive = true;
     let synced = false, nextSend = 0, nextShotBudgetAt = 0, shotBudget = 3;
@@ -165,22 +232,22 @@
         .arena-lan input{width:96px}.arena-lan label{display:block;margin-bottom:4px}
         .arena-lan p{margin:10px 0}.arena-lan-status{color:#ffd19c;min-height:1.5em}
         .arena-lan-match{position:absolute;right:16px;top:90px;background:#1b1411d9;padding:9px 11px;max-width:44vw;pointer-events:none}
-        .arena-lan-match button{margin-top:6px;pointer-events:auto}.arena-lan-match p{margin:0}
+        .arena-lan-match p{margin:0}
       </style>
       <div class="arena-lan-panel">
-        <h1>Ashfall · Co-op LAN</h1>
-        <p>Chiến dịch 4 màn · Cùng nhau bảo vệ xe vận tải và rút lui</p>
-        <label for="lan-difficulty">Độ khó (chủ phòng)</label>
-        <select id="lan-difficulty"><option value="easy">Dễ</option><option value="medium">Trung bình</option><option value="hard" selected>Khó</option></select>
-        <p>Bấm để ngắm. [1] Đặt súng máy đội. [Q] Kỹ năng. [E] Tiếp đạn tại thùng đạn.</p>
-        <button data-host>Tạo phòng</button><button data-join>Vào phòng</button>
-        <div data-entry hidden><label for="arena-lan-code">Mã phòng</label>
+        <h1>Ashfall · LAN Co-op</h1>
+        <p>Four-stage campaign · Defend the transport and extract together</p>
+        <label for="lan-difficulty">Host difficulty</label>
+        <select id="lan-difficulty"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard" selected>Hard</option></select>
+        <p>Click to aim. [1] Deploy a team sentry. [Q] Use your character ability. [E] Resupply at an ammo crate.</p>
+        <button data-host>Host</button><button data-join>Join</button>
+        <div data-entry hidden><label for="arena-lan-code">Room code</label>
           <input id="arena-lan-code" inputmode="numeric" maxlength="6" autocomplete="off">
-          <button data-enter>Vào</button></div>
+          <button data-enter>Join room</button></div>
         <p class="arena-lan-status" data-status role="status"></p>
-        <button data-cancel hidden>Quay lại</button>
+        <button data-cancel hidden>Back</button>
       </div>
-      <div class="arena-lan-match" hidden><p data-match></p><button data-leave>Rời phòng</button></div>`;
+      <div class="arena-lan-match" hidden><p data-match></p></div>`;
     document.getElementById("app").append(ui);
     const node = selector => ui.querySelector(selector);
     const panel = node(".arena-lan-panel"), match = node(".arena-lan-match"), entry = node("[data-entry]");
@@ -215,9 +282,9 @@
       });
       let result;
       try { result = await response.json(); }
-      catch { throw new Error("Hãy chạy game bằng ashfall_coop_server.py."); }
+      catch { throw new Error("Start the game using ashfall_coop_server.py."); }
       if (!response.ok) {
-        const error = new Error(result.error || "Chủ phòng không phản hồi.");
+        const error = new Error(result.error || "The host is not responding.");
         error.status = response.status;
         throw error;
       }
@@ -254,12 +321,15 @@
       if (packet.type === "cue" && /step|breath|motion/.test(packet.event) && outbound.length > 20) return;
       if (outbound.length < 64) outbound.push(raw);
     }
-    function leave(message = "", intent = null) {
-      generation++;
+    function leave(message = "", intent = null, keepRoom = false) {
+      if (!keepRoom) generation++;
       retrySince = null;
       peerActive = true;
       if (credentials && intent) api("leave", { ...credentials, intent }, true).catch(() => {});
-      credentials = null;
+      if (!keepRoom) credentials = null;
+      menuOpen = hostPaused = false;
+      peerJoined = null;
+      menu.show("none");
       connected = synced = remote.alive = avatar.visible = false;
       spectatorYaw = null;
       outbound = [];
@@ -288,14 +358,16 @@
       level.resetArenaEntry?.();
       panel.hidden = false;
       match.hidden = entry.hidden = cancel.hidden = true;
-      hostButton.disabled = joinButton.disabled = enter.disabled = false;
+      hostButton.disabled = joinButton.disabled = enter.disabled = keepRoom;
+      cancel.hidden = !keepRoom;
+      difficultyInput.disabled = keepRoom;
       status.textContent = message;
     }
     const moves = new Set(["Rifle Idle", "Rifle Walk Forward", "Rifle Walk Backward",
       "Rifle Strafe Left", "Rifle Strafe Right", "Rifle Sprint"]);
     function avatarPose() {
       const vx = player.vel?.x || 0, vz = player.vel?.z || 0;
-      const speed = Math.hypot(vx, vz);
+      const speed = player.enabled ? Math.hypot(vx, vz) : 0;
       const ahead = -vx * Math.sin(player.yaw) - vz * Math.cos(player.yaw);
       const right = vx * Math.cos(player.yaw) - vz * Math.sin(player.yaw);
       const move = speed < .22 ? "Rifle Idle" : player.sprinting ? "Rifle Sprint"
@@ -341,7 +413,7 @@
         campaignGame.runDifficulty = game.runDifficulty;
         campaign.reset();
       }
-      hud.setObjective("Tiến vào đấu trường");
+      hud.setObjective("Enter the arena");
       synced = role === "host";
       const z = spawnZ, hostX = -.8, guestX = .8;
       remote.pos.set(role === "host" ? guestX : hostX, 0, z);
@@ -361,7 +433,7 @@
       input.setGameplay?.(true);
       game.audio?.resume?.();
       hud.show(true);
-      hud.setObjective("Tiến vào đấu trường");
+      hud.setObjective("Enter the arena");
       session.state = "playing";
       game.events.emit("game:state", { state: "playing" });
       panel.hidden = true;
@@ -417,6 +489,7 @@
       try { packet = JSON.parse(raw); } catch { return; }
       if (!packet || typeof packet !== "object") return;
       if (role === "host") {
+        if (hostPaused) return;
         if (packet.type === "pose") viewPacket(packet.pose);
         if (packet.type === "deploy" && phase === "active" &&
             remote.alive && viewPacket(packet.pose) && performance.now() >= nextDeploy) {
@@ -451,7 +524,17 @@
         takeShot(1, remote.eye, shotDirection.normalize(), { damage: peerWeapon().damage, range: peerWeapon().range });
         return;
       }
-      if (packet.type === "world") { pushSnapshot(packet); return; }
+      if (packet.type === "world") {
+        const paused = packet.paused === true;
+        if (hostPaused !== paused) {
+          hostPaused = paused;
+          syncPause();
+          if (menuOpen) menuStatus();
+          if (!paused) resetTimeline();
+        }
+        if (!paused) pushSnapshot(packet);
+        return;
+      }
       if (renderTs !== null && Number.isFinite(packet.ts)) {
         if (eventQueue.length < 400) eventQueue.push(packet);
         return;
@@ -483,7 +566,7 @@
       }
       if (packet.type === "radio") { hud.radio(packet.line, packet.seconds, packet.clip); return; }
       if (packet.type === "music") { game.events.emit("arena:music", packet.settings); return; }
-      if (packet.type === "deployDenied") { hud.message("Không thể đặt súng máy ở đây", 1.4); return; }
+      if (packet.type === "deployDenied") { hud.message("Cannot deploy a sentry here", 1.4); return; }
       if (packet.type === "woodDenied") { hud.message(packet.message, 1.4); return; }
       if (packet.type === "woodShot" && Array.isArray(packet.from) && Array.isArray(packet.to)) {
         drawWoodAnkyloShot(game, v3(packet.from), v3(packet.to));
@@ -600,7 +683,9 @@
         reason = packet.reason;
         worldHud.wave = packet.wave;
         worldHud.stage = packet.stage;
+        const hostDied = remote.alive && packet.hostAlive === false;
         remote.alive = packet.hostAlive;
+        if (hostDied) game.audio?.play?.("death", { gain: 1, jitter: 0 });
         const reviveId = packet.guestReviveId;
         guestReviveSeconds = Number.isFinite(packet.guestReviveSeconds) ? packet.guestReviveSeconds : null;
         if (Number.isSafeInteger(reviveId) && reviveId > guestAppliedRevive) {
@@ -680,7 +765,7 @@
       } catch (error) {
         if (epoch !== generation) return;
         if ([403, 404, 410].includes(error.status)) {
-          leave(error.status === 404 ? "Phiên co-op đã kết thúc. Hãy tạo phòng mới." : error.message);
+          leave("This co-op room has closed. Create or join another room.");
           return;
         }
         retrySince ??= performance.now();
@@ -688,10 +773,10 @@
         poseOut = null;
         worldQueue = [];
         if (performance.now() - retrySince >= 120000) {
-          leave("Kết nối relay quá thời gian. Kiểm tra chủ phòng rồi tạo phòng mới.");
+          leave("Relay connection timed out. Check the host and create a new room.");
           return;
         }
-        if (!connected) status.textContent = "Đang kết nối lại relay...";
+        if (!connected) status.textContent = "Reconnecting to the relay...";
         setTimeout(() => poll(epoch), 500);
         return;
       }
@@ -700,7 +785,11 @@
       retrySince = null;
       peerActive = data.peerActive !== false;
       try {
+        if (role === "host" && connected && (!data.connected || data.peerJoined !== peerJoined)) {
+          leave("Your teammate left. Room code: " + credentials.code + " · Waiting for a teammate", null, true);
+        }
         if (data.connected && !connected) {
+          peerJoined = data.peerJoined;
           connected = true;
           startSession();
         }
@@ -715,11 +804,11 @@
     async function joinRoom(mode) {
       const code = codeInput.value.trim();
       if (mode === "join" && !/^\d{6}$/.test(code)) {
-        status.textContent = "Nhập mã phòng gồm 6 chữ số.";
+        status.textContent = "Enter a six-digit room code.";
         return;
       }
       if (raptors.length < 9) {
-        status.textContent = "Bản build này thiếu 9 vị trí Raptor của chiến dịch.";
+        status.textContent = "This build needs the nine campaign Raptor slots.";
         return;
       }
       game.audio?.resume?.();
@@ -727,13 +816,13 @@
       hostButton.disabled = joinButton.disabled = enter.disabled = true;
       cancel.hidden = false;
       difficultyInput.disabled = true;
-      status.textContent = mode === "host" ? "Đang tạo phòng..." : "Đang vào phòng...";
+      status.textContent = mode === "host" ? "Creating room..." : "Joining room...";
       try {
         const result = await api(mode, mode === "join" ? { code, protocol: 2 } : { protocol: 2 });
         if (epoch !== generation) { api("leave", { ...result, intent: "cancel-setup" }).catch(() => {}); return; }
         role = mode;
         credentials = result;
-        status.textContent = mode === "host" ? `Mã phòng: ${result.code} · Đang chờ đồng đội` : "Đang kết nối...";
+        status.textContent = mode === "host" ? `Room code: ${result.code} · Waiting for a teammate` : "Connecting...";
         poll(epoch);
       } catch (error) {
         if (epoch === generation) leave(error.message);
@@ -746,8 +835,8 @@
       codeInput.focus();
     };
     enter.onclick = () => joinRoom("join");
-    cancel.onclick = () => leave("", "cancel-setup");
-    node("[data-leave]").onclick = () => leave("", "leave-button");
+    cancel.onclick = () => role === "host" && credentials
+      ? confirmLeave() : leave("", "cancel-setup");
 
     function respawn() {
       reloadTime = -1;
@@ -767,7 +856,7 @@
     function simulate(dt, now) {
       if (!player.alive && !remote.alive) {
         phase = "defeat";
-        reason = "Cả hai người chơi đều đã gục";
+        reason = "Both players are down";
         return;
       }
       if (hostRevive.update(player.alive, remote.alive, dt)) respawn();
@@ -782,7 +871,7 @@
         if (phase === "active") {
           game.enemies.update(dt);
           if (player.alive && game.character?.weapon?.viewmodel === "raven" && input.pressed("alt")) {
-            if (!sentries.placeIce(player, "host")) hud.message("Không thể đặt súng máy băng ở đây", 1.4);
+            if (!sentries.placeIce(player, "host")) hud.message("Cannot deploy an ice sentry here", 1.4);
           }
           if (player.alive && localTriplet && input.pressed("alt")) {
             const error = game.woodAnkylos.deploy(player, "host");
@@ -816,17 +905,22 @@
     function update(dt) {
       if (!connected) return false;
       if (connectionPaused()) {
-        matchText.textContent = peerActive ? "Đang kết nối lại relay LAN…" : "Đang chờ đồng đội kết nối lại…";
+        matchText.textContent = peerActive ? "Reconnecting to the LAN relay…" : "Waiting for teammate to reconnect…";
         return false;
       }
-      if (reloadTime >= 0) {
+      if (hostPaused && role !== "host") {
+        matchText.textContent = "Paused by host";
+        return false;
+      }
+      if (!hostPaused && reloadTime >= 0) {
         reloadTime = player.alive && weapon.state === "reloading" ? reloadTime + dt : -1;
       }
       const now = performance.now();
       const running = phase === "active" || phase === "entry";
       if (role === "host") {
         flameFrames = [];
-        if (running) simulate(dt, now);
+        if (running && !hostPaused) simulate(dt, now);
+        if (hostPaused && Number.isFinite(remote.hurtAt)) remote.hurtAt += dt * 1000;
       } else {
         playback(dt);
         game.enemies.lanApply(frameAnkylos, dt);
@@ -841,14 +935,14 @@
             send({ type: "deployWood", pose: pose() });
           if (player.alive && input.pressed("deploySentry")) send({ type: "deploy", pose: pose() });
           if (transportReady && player.alive && transport.nearby(player.pos)) {
-            hud.setPrompt("[2] Rút lui", 0, "status");
+            hud.setPrompt("[2] Extract", 0, "status");
             if (input.pressed("secureTransport")) send({ type: "extract", pose: pose() });
           }
         }
       }
       if (now >= nextSend) {
         nextSend = now + 55;
-        send(role === "host" ? { type: "world", hostPose: pose(), hostAlive: player.alive,
+        send(role === "host" ? { type: "world", hostPose: pose(), hostAlive: player.alive, paused: hostPaused,
           guestHealth: remote.health, guestHit: remote.hit, guestReviveId,
           guestReviveSeconds: guestRevive.seconds(), phase, reason, hud: worldHud,
           stage: campaign.stage, wave: campaign.wave, stageStarted, transportReady,
@@ -859,6 +953,7 @@
           beams: [...beamFrames], flames: flameFrames }
           : { type: "pose", pose: pose() });
       }
+      if (hostPaused) return false;
       const triplet = remote.triplet === true;
       loadAlly(triplet);
       const ally = avatars.get(triplet);
@@ -879,15 +974,15 @@
         if (phase === "victory") game.events.emit("arena:music", { track: "ambient" });
       }
       const observing = !player.alive && remote.alive && !ended;
-      const label = !synced ? "Đang đồng bộ…" : phase === "entry" ? "Tiến vào đấu trường"
-        : phase === "victory" ? "Hoàn thành thử thách! · Cả đội đã rút lui"
-        : phase === "defeat" ? (reason || "Nhiệm vụ thất bại")
-        : transportReady ? "Lên xe vận tải · [2] Rút lui"
-        : `Màn ${role === "host" ? campaign.stage : worldHud.stage} · Đợt ${role === "host" ? campaign.wave : worldHud.wave}`;
+      const label = !synced ? "Synchronizing…" : phase === "entry" ? "Enter the arena"
+        : phase === "victory" ? "Challenge Complete! · Team extracted"
+        : phase === "defeat" ? (reason || "Mission failed")
+        : transportReady ? "Board the transport · [2] Extract"
+        : `Stage ${role === "host" ? campaign.stage : worldHud.stage} · Wave ${role === "host" ? campaign.wave : worldHud.wave}`;
       const seconds = role === "host" ? hostRevive.seconds() : guestReviveSeconds;
-      const spectating = !observing ? "" : seconds === null ? " · Hồi sinh ở màn tiếp theo"
-        : ` · Hồi sinh sau ${seconds}s`;
-      const text = `${role === "host" ? "CHỦ PHÒNG" : "KHÁCH"} · ${label}${spectating} · ${lanPing}ms`;
+      const spectating = !observing ? "" : seconds === null ? " · Respawn at the next stage"
+        : ` · Respawning in ${seconds}s`;
+      const text = `${role === "host" ? "HOST" : "GUEST"} · ${label}${spectating} · ${lanPing}ms`;
       if (matchText.textContent !== text) matchText.textContent = text;
       weapon.setVisible?.(!observing && !ended);
       if (observing) {
@@ -910,6 +1005,7 @@
         input.exitLock?.();
         return false;
       }
+      if (menuOpen) return false;
       if (player.alive && !player.enabled) {
         player.enabled = true;
         input.setGameplay?.(true);

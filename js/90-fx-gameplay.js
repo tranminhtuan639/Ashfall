@@ -6695,7 +6695,6 @@ void main() {
 
     function playHandlerVoice(key) {
       stopHandlerVoice();
-      if (ASHFALL_NO_VOICE) return; // UPDATE_V2: tắt lồng tiếng, chỉ dùng phụ đề
       const clip = key === "lowHealth" ? lowHealthVoice : key === "purple" ? gigaDuoVoice : handlerAudio[key];
       if (!o() || !clip) return;
       if (!handlerBuffers.has(key)) {
@@ -7226,7 +7225,8 @@ void main() {
           (Y = Math.min(1, Math.max(Y, 0.6) + 0.15)));
       }),
       ln("player:dead", () => {
-        ASHFALL_NO_VOICE || ze("death", { gain: 1, jitter: 0 });
+        tripleTSounds?.setSprinting(false);
+        ze("death", { gain: 1, jitter: 0 });
         Z = 1;
       }),
       ln("enemy:spawn", ({ enemy }) => {
@@ -7462,6 +7462,7 @@ void main() {
           ((Y = 0), (Z = 0));
           for (let pe of [...pn.keys()]) pe.alive === !1 && Rs(pe);
         }
+        if (ee !== "playing") tripleTSounds?.setSprinting(false);
         if (ee === "title") arenaMusic?.select("ambient");
         else if (ee === "dead" || ee === "complete") arenaMusic?.select(null);
         (ee === "complete" && Zo(),
@@ -7492,11 +7493,11 @@ void main() {
       te = Math.min(Math.max(+te || 0, 0), 0.25);
       arenaMusic?.mix(!!handlerVoice || spinoCharging);
       const player = i.player;
-      setPlayerBreath(ee === "playing" && player?.alive && player.enabled
-        ? player.sprinting && player.speed > 2
-          ? "player_sprint_breath"
-          : player.regenerating ? "player_regen_breath" : null
-        : null);
+      const playerActive = ee === "playing" && player?.alive && player.enabled;
+      const sprinting = playerActive && player.sprinting && player.speed > 2;
+      tripleTSounds?.setSprinting(sprinting);
+      setPlayerBreath(sprinting ? "player_sprint_breath"
+        : playerActive && player.regenerating ? "player_regen_breath" : null);
       let he = i.camera,
         pe = e.listener;
       if (he && he.matrixWorld) {
@@ -7870,12 +7871,12 @@ void main() {
         },
         describeMode() {
           return f.mode === "touch"
-            ? "Đang dùng điều khiển cảm ứng"
+            ? "Touch controls active"
             : f.mode === "drag"
-              ? "Không khóa được chuột \u2014 di chuột để nhìn, để chuột ở mép màn hình để xoay tiếp \xB7 bấm để bắn \xB7 phím mũi tên hoặc IJKL cũng xoay được"
+              ? "Mouse capture unavailable \u2014 move the mouse to look, rest it at a screen edge to keep turning \xB7 click fires \xB7 arrows or IJKL also turn"
               : f.locked
-                ? "Đã khóa chuột \u2014 nhấn Esc để thả"
-                : "Bấm vào màn hình để khóa chuột";
+                ? "Mouse captured \u2014 Esc releases it"
+                : "Click the view to capture the mouse";
         },
       };
     function p(P) {

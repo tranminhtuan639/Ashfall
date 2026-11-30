@@ -1,15 +1,8 @@
   // Nhân vật nữ mới (Mixamo): model + 8 animation trong assets/heroine-coop.glb.
-  // Cùng giao diện trả về như createRavenCoopAvatar: { root, update, rifle }.
+  // The co-op avatar exposes its root, animation update, and rifle.
   let heroineAvatarBuffer;
   async function createHeroineCoopAvatar() {
-    heroineAvatarBuffer ||= fetch("./assets/heroine-coop.glb").then(response => {
-      if (!response.ok) throw new Error("Heroine avatar asset unavailable");
-      return response.arrayBuffer();
-    }).catch(error => {
-      heroineAvatarBuffer = null;
-      throw error;
-    });
-    const buffer = await heroineAvatarBuffer;
+    const buffer = heroineAvatarBuffer ??= assetBytes(/*@inline:assets/heroine-coop.glb*/ null);
     const header = new DataView(buffer);
     if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2) {
       throw new Error("Invalid heroine GLB");

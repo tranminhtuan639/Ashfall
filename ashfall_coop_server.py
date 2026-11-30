@@ -54,7 +54,7 @@ def exchange(route, body, client_ip="-"):
                 if code not in ROOMS:
                     break
             token = secrets.token_urlsafe(24)
-            ROOMS[code] = {token: {"last": now, "inbox": []}}
+            ROOMS[code] = {token: {"last": now, "inbox": [], "host": True, "joined": now}}
             return 200, {"code": code, "token": token}
 
         code = body.get("code")
@@ -67,7 +67,7 @@ def exchange(route, body, client_ip="-"):
             if len(room) != 1:
                 return 409, {"error": "Phòng đã đủ hai người."}
             token = secrets.token_urlsafe(24)
-            room[token] = {"last": now, "inbox": []}
+            room[token] = {"last": now, "inbox": [], "host": False, "joined": now}
             return 200, {"code": code, "token": token}
 
         token = body.get("token")
@@ -79,8 +79,13 @@ def exchange(route, body, client_ip="-"):
             if intent not in ("leave-button", "cancel-setup"):
                 print(f"[LAN] Ignored legacy leave request from {client_ip}.", flush=True)
                 return 409, {"error": "Bản game LAN đã cũ. Tải lại trang bằng Ctrl+F5."}
-            del ROOMS[code]
-            print(f"[LAN] Room closed by {client_ip}: {intent}.", flush=True)
+            if player["host"]:
+                del ROOMS[code]
+            else:
+                del room[token]
+                for remaining in room.values():
+                    remaining["inbox"].clear()
+            WAKE.notify_all()
             return 200, {}
         packets = body.get("packets", [])
         if not isinstance(packets, list) or len(packets) > 32 or any(
@@ -100,7 +105,7 @@ def exchange(route, body, client_ip="-"):
                 WAKE.notify_all()
         if route == "/lan/poll" and connected:
             deadline = time.monotonic() + POLL_HOLD
-            while not player["inbox"] and ROOMS.get(code) is room:
+            while not player["inbox"] and ROOMS.get(code) is room and len(room) == 2 and token in room:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
@@ -108,8 +113,12 @@ def exchange(route, body, client_ip="-"):
             if ROOMS.get(code) is not room:
                 return 410, {"error": "Phiên LAN đã kết thúc. Hãy kiểm tra relay rồi tạo phòng mới."}
             player["last"] = time.monotonic()
+        if token not in room:
+            return 403, {"error": "You left the room."}
+        peer = next((value for key, value in room.items() if key != token), None)
         inbox, player["inbox"] = newest_snapshots(player["inbox"]), []
-        return 200, {"connected": connected, "peerActive": peer_active, "packets": inbox}
+        return 200, {"connected": peer is not None, "peerActive": peer_active,
+                     "peerJoined": peer["joined"] if peer else None, "packets": inbox}
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -7,6 +7,8 @@
 Các file trong js/ là các MẢNH của cùng một IIFE (chung scope, tên biến đã bị
 minify), nên phải ghép đúng thứ tự tên file (00, 10, 20 ...). Không import/export.
 """
+import base64
+import json
 import sys, pathlib
 
 root = pathlib.Path(__file__).parent
@@ -23,7 +25,12 @@ while "/*@inline:" in js:
     path = js[a + len("/*@inline:"):b]
     end = b + 2 + len(" null")
     assert js[b + 2:end] == " null", "marker phải có dạng /*@inline:path*/ null"
-    js = js[:a] + read(path) + js[end:]
+    if path.endswith((".glb", ".m4a")):
+        encoded = base64.b64encode((root / path).read_bytes()).decode("ascii")
+        value = json.dumps(encoded)
+    else:
+        value = read(path)
+    js = js[:a] + value + js[end:]
 
 html = read("index.template.html").replace("{{CSS}}", read("css/ui.css")).replace("{{JS}}", js)
 

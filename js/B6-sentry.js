@@ -197,11 +197,11 @@
       update(dt) {
         companions.update(dt);
         if (game.player.alive && game.input.pressed("deploySentry") && !place()) {
-          game.hud.message("Không thể đặt súng máy ở đây", 1.4);
+          game.hud.message("Cannot deploy a sentry here", 1.4);
         }
         if (!game.lan && game.character?.weapon?.viewmodel === "raven" &&
             game.player.alive && game.input.pressed("alt") && !place(game.player, "local")) {
-          game.hud.message("Không thể đặt súng máy băng ở đây", 1.4);
+          game.hud.message("Cannot deploy an ice sentry here", 1.4);
         }
         if (!sentries.length) return;
         const candidates = game.enemies.list.filter(enemy => enemy.alive).map(enemy => ({

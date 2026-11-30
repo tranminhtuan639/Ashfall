@@ -1,5 +1,5 @@
   const ashfallAK47Gold = Object.freeze({
-    name: "AK-47 Vàng",
+    name: "AK-47 Gold",
     viewmodel: "ak-gold",
     magazine: 44,
     reserve: 352,
