@@ -76,18 +76,10 @@
     let summonKind = null, damageMultiplier = 1;
     const beamOn = 3.71, beamOff = 5.85;
     let state, action, cooldown, path, waypoint, repath, summon, afterRoar, halfHealth, halfHealthTriggered;
-    let attack, queuedAttack, attackCount, openingAttacks, lastBeam;
-    function restartAttackSequence() {
-      attackCount = 0;
-      openingAttacks = ["newBeam", "oldFire", "newFire"];
-      queuedAttack = null;
-      lastBeam = null;
-    }
-    function selectAttack(distance) {
+    let attack, queuedAttack, openingAttacks, deathRules;
+    function selectAttack() {
       if (openingAttacks.length) return openingAttacks[0];
-      if ((attackCount + 1) % 4 === 0) return "newBeam";
-      const nextBeam = lastBeam === "newBeam" ? "oldBeam" : "newBeam";
-      const choices = distance < 33 ? [nextBeam, "oldFire", "newFire"] : [nextBeam];
+      const choices = Object.keys(SPINO_ATTACKS);
       return choices[Math.floor(game.rng() * choices.length)];
     }
 
@@ -104,22 +96,32 @@
         }
         game.events.emit("enemy:hit", { enemy: this, pos: point, damage: amount });
         if (this.hp) return false;
-        this.alive = false;
-        hideEnergy();
-        state = "dying";
-        play("Death");
-        audio("stop");
-        updateMouth();
-        audio("deathV2");
-        game.events.emit("enemy:killed", { enemy: this, pos: this.pos, type: this.type });
-        return true;
+        summons.clear();
+        return finishDeathIfReady();
       },
     };
 
+    function finishDeathIfReady() {
+      if (state !== "move" || !enemy.alive || enemy.hp > 0) return false;
+      if (deathRules?.canDie && !deathRules.canDie()) return false;
+      enemy.alive = false;
+      hideEnergy();
+      state = "dying";
+      play("Death");
+      audio("stop");
+      updateMouth();
+      audio("deathV2");
+      deathRules?.onDeath?.();
+      game.events.emit("enemy:killed", { enemy, pos: enemy.pos, type: enemy.type });
+      return true;
+    }
+
     function isSummoning() { return state === "intro" || state === "summoning"; }
-    function invulnerable() { return isSummoning() || summons.size > 0; }
+    function invulnerable() {
+      return enemy.hp <= 0 || isSummoning() || summons.size > 0;
+    }
     function requestSummon(kind, onComplete) {
-      if (!enemy.alive || summonKind === kind || summons.has(kind)) return false;
+      if (!enemy.alive || enemy.hp <= 0 || summonKind === kind || summons.has(kind)) return false;
       summons.set(kind, onComplete);
       if (state === "move") beginNextSummon();
       return true;
@@ -222,12 +224,10 @@
       attack = kind;
       queuedAttack = null;
       if (openingAttacks[0] === kind) openingAttacks.shift();
-      attackCount++;
       state = next.state;
       play(next.clip);
       updateMouth();
       if (state === "beam") {
-        lastBeam = attack;
         audio("charge");
       } else {
         audio("roar", mouth, roarVariant);
@@ -262,7 +262,7 @@
         model.rotation.y = yaw;
         state = nextState;
         enemy.hp = hp;
-        enemy.alive = hp > 0;
+        enemy.alive = nextState !== "ready" && nextState !== "dying" && nextState !== "done";
         if (clip) {
           if (lanClip !== clip || lanSerial !== serial) play(clip);
           action.time = time;
@@ -286,11 +286,12 @@
         if (state === "beam") return currentBeam().firing ? " · Đang bắn sét!" : action.time < beamOn ? " · Đang nạp sét!" : "";
         return state === "lightning" ? " · Lightning burst!" : state === "fire" ? " · Fire breath!" : "";
       },
-      start(position, onSummon, health = 6000, onHalfHealth) {
+      start(position, onSummon, health = 6000, onHalfHealth, rules) {
         summons.clear();
         summonKind = null;
         damageMultiplier = 1;
         summon = onSummon;
+        deathRules = rules;
         halfHealth = onHalfHealth ? { hp: health / 2, onComplete: onHalfHealth } : null;
         halfHealthTriggered = false;
         model.position.copy(position);
@@ -301,7 +302,8 @@
         repath = waypoint = 0;
         path = [];
         attack = null;
-        restartAttackSequence();
+        openingAttacks = ["newBeam", "oldFire", "newFire", "oldBeam"];
+        queuedAttack = null;
         state = "intro";
         play("Roar");
         updateMouth();
@@ -325,6 +327,7 @@
       },
       update(dt) {
         if (state === "ready" || state === "done") return;
+        if (finishDeathIfReady()) return;
         const previous = action.time;
         activeRig.mixer.update(dt);
         const finished = action.time >= action.getClip().duration - .001;
@@ -340,7 +343,6 @@
           }
           if (finished) {
             const intro = state === "intro";
-            const forceBeam = intro || summonKind === "purple";
             const onComplete = intro ? summon : afterRoar;
             if (summonKind === "half") damageMultiplier = 1.25;
             summonKind = null;
@@ -348,9 +350,9 @@
             cooldown = 1;
             repath = 0;
             onComplete?.(model.position);
-            if (forceBeam) restartAttackSequence();
+            if (finishDeathIfReady()) return;
             if (!beginNextSummon()) {
-              if (openingAttacks[0] === "newBeam") beginAttack("newBeam");
+              if (intro) beginAttack("newBeam");
               else play("Idle");
             }
           }
@@ -413,6 +415,7 @@
             state = "move";
             cooldown = 2.4;
             repath = 0;
+            if (finishDeathIfReady()) return;
             if (!beginNextSummon()) play("Idle");
           }
           return;
@@ -424,7 +427,7 @@
         direction.subVectors(target, mouth);
         const clear = !cast(mouth, direction.clone().normalize(), direction.length());
         if (cooldown <= 0 && aimed) {
-          queuedAttack ||= selectAttack(distance);
+          queuedAttack ||= selectAttack();
           const next = SPINO_ATTACKS[queuedAttack];
           if (next.state === "beam" || (distance < next.range && clear)) {
             beginAttack(queuedAttack);

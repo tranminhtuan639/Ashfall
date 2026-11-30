@@ -96,8 +96,30 @@
       { ...giga("north", 5500, "purple"), reinforcement: "minion" },
       { ...giga("south", 5500, "yellow"), reinforcement: "minion" },
     ];
+    const isSmallReinforcement = spec => spec.reinforcement === "minion" || spec.reinforcement === "normal";
+    function endSpinoReinforcements() {
+      for (let index = pending.length - 1; index >= 0; index--) {
+        const spec = pending[index];
+        if (spec.spinoBound || isSmallReinforcement(spec)) pending.splice(index, 1);
+      }
+      for (const unit of spinoBoundGigas) unit.endWithSpino();
+      spinoBoundGigas.clear();
+    }
     let stage, wave, countdown, extract, active, boss, summoned, entryElapsed, deployAnnounced, ankyloAnnounced;
     let purpleSummons;
+    function requestNextMiniWave() {
+      if (!summoned || !spino?.alive || spino.health <= 0 || minionSlots.some(unit => unit.alive) ||
+          pending.some(spec => spec.reinforcement === "minion")) return;
+      spino.summonReinforcements(() => {
+        const specs = coloredPair();
+        if (++purpleSummons >= 3) {
+          for (const side of ["west", "east"]) {
+            specs.push({ ...giga(side, 3500, "normal"), reinforcement: "normal" });
+          }
+        }
+        queueReinforcements(specs, purpleSummons === 2 ? "repeatCall" : "repeatAgain");
+      });
+    }
     function reset() {
       purpleSummons = 0;
       duo.length = 0;
@@ -180,11 +202,16 @@
             { ...giga("west", 7000, "purple", true), reinforcement: "giant" },
             { ...giga("east", 7000, "yellow", true), reinforcement: "giant" },
           ], "halfCall");
+        }, {
+          canDie: () => !pending.some(isSmallReinforcement) &&
+            !gigas.some(unit => unit.alive && !spinoBoundGigas.has(unit)),
+          onDeath: endSpinoReinforcements,
         });
       }
       return true;
     }
     game.events.on("enemy:killed", ({ enemy, turretPos }) => {
+      if (enemy.type === "giganotosaurus") requestNextMiniWave();
       const spec = ankyloAlive.get(enemy);
       if (!spec) return;
       ankyloAlive.delete(enemy);
@@ -272,29 +299,12 @@
       }
       for (const unit of units) {
         if (!(coOp ? coOp.alive() : player.alive)) break;
-        if (unit.started) unit.update(dt);
+        if (unit !== spino && unit.started) unit.update(dt);
       }
       if (!(coOp ? coOp.alive() : player.alive)) return false;
       if (stage === 0 && transport.health <= 0) { failTransport(); return false; }
-      if (summoned && spino?.alive && !minionSlots.some(unit => unit.alive) &&
-          !pending.some(spec => spec.reinforcement === "minion")) {
-        spino.summonReinforcements(() => {
-          const specs = coloredPair();
-          if (++purpleSummons >= 3) {
-            for (const side of ["west", "east"]) {
-              specs.push({ ...giga(side, 3500, "normal"), reinforcement: "normal" });
-            }
-          }
-          queueReinforcements(specs, purpleSummons === 2 ? "repeatCall" : "repeatAgain");
-        });
-      }
-      if (spino?.started && spino.done) {
-        for (let index = pending.length-1; index >= 0; index--) {
-          if (pending[index].spinoBound) pending.splice(index,1);
-        }
-        for (const unit of spinoBoundGigas) if (unit.alive) unit.endWithSpino();
-        spinoBoundGigas.clear();
-      }
+      if (spino?.started) spino.update(dt);
+      if (!(coOp ? coOp.alive() : player.alive)) return false;
       if (stage === 2 && wave === 1) {
         const showDuo = duo[0] && duo[1] && duo.every(unit => !unit.invulnerable);
         const visible = showDuo && duo.some(unit => unit.alive);

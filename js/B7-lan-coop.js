@@ -275,10 +275,16 @@
     player.enabled = false;
     weapon.setVisible?.(false);
 
+    const relayBase = "__ASHFALL_RELAY__";
+    if (relayBase) {
+      fetch(relayBase + "/healthz", { signal: AbortSignal.timeout(30000) }).catch(() => {});
+    }
     const api = async (route, data, keepalive = false) => {
-      const response = await fetch("/lan/" + route, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data), signal: AbortSignal.timeout(4500), keepalive,
+      const timeout = relayBase && (route === "host" || route === "join") ? 30000 : 4500;
+      const response = await fetch(relayBase + "/lan/" + route, {
+        // A plain text request avoids a CORS preflight on every poll.
+        method: "POST", headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify(data), signal: AbortSignal.timeout(timeout), keepalive,
       });
       let result;
       try { result = await response.json(); }

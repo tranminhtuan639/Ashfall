@@ -5,6 +5,12 @@ services:
     region: singapore
     plan: free
     numInstances: 1
-    buildCommand: "python build.py && test -s dist/index.html && python -m py_compile ashfall_coop_server.py"
-    startCommand: "python ashfall_coop_server.py"
+    # Build and run just the co-op relay. itch.io serves the game bundle.
+    buildCommand: "python -m py_compile ashfall_coop_server.py"
+    startCommand: "python ashfall_coop_server.py --relay-only"
     healthCheckPath: /healthz
+    # Nếu iframe itch.io của bạn dùng origin khác *.itch.io / *.itch.zone, thêm vào đây
+    # (xem log "[CORS] Blocked origin ..." trên Render):
+    # envVars:
+    #   - key: ALLOWED_ORIGINS
+    #     value: "https://origin-khac.example"
