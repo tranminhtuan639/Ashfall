@@ -114,14 +114,14 @@
     const controller = {
       ready: () => Boolean(visualFactory),
       deploy(player = game.player, owner = "local") {
-        if (!player.alive || !player.onGround) return "Stand on solid ground to deploy";
-        if (!visualFactory) return loadError ? "Could not load the wooden Ankylos" : "Loading wooden Ankylos...";
+        if (!player.alive || !player.onGround) return "Hãy đứng trên nền vững để triệu hồi";
+        if (!visualFactory) return loadError ? "Không tải được Ankylo gỗ" : "Đang tải Ankylo gỗ...";
         const squad = [...units.values()].filter(unit => unit.owner === owner);
-        if (squad.some(unit => unit.alive)) return "Your wooden Ankylos are still fighting";
+        if (squad.some(unit => unit.alive)) return "Ankylo gỗ của bạn vẫn đang chiến đấu";
         const remaining = Math.max(0, ...squad.map(unit => unit.remaining));
-        if (remaining > 0) return "Wooden Ankylos ready in " + Math.ceil(remaining) + "s";
+        if (remaining > 0) return "Ankylo gỗ sẵn sàng sau " + Math.ceil(remaining) + " giây";
         const forward = player.forward.clone().setY(0).normalize();
-        if (forward.lengthSq() < .01) return "Cannot deploy here";
+        if (forward.lengthSq() < .01) return "Không thể triệu hồi ở đây";
         const side = new W(forward.z, 0, -forward.x);
         const eye = player.pos.clone().add(new W(0,.8,0));
         let positions = null;
@@ -139,7 +139,7 @@
           });
           if (valid) { positions=layout; break; }
         }
-        if (!positions) return "Not enough clear space to deploy both wooden Ankylos";
+        if (!positions) return "Không đủ chỗ trống để triệu hồi cả hai Ankylo gỗ";
         for (let slot=0;slot<2;slot++) {
           const unit=getUnit(owner,slot);
           unit.root.position.copy(positions[slot]);

@@ -1765,14 +1765,14 @@
     nx = -90,
     WC = 450,
     GC = {
-      0: "N",
-      45: "NE",
-      90: "E",
-      135: "SE",
-      180: "S",
-      225: "SW",
-      270: "W",
-      315: "NW",
+      0: "B",
+      45: "ĐB",
+      90: "Đ",
+      135: "ĐN",
+      180: "N",
+      225: "TN",
+      270: "T",
+      315: "TB",
     },
     ix = 2 * Math.PI * 19;
   function li(i, e, t) {
@@ -1814,7 +1814,7 @@
     `);
     e.appendChild(bossStyles);
     const transportHealth = li("div", "h-transport-health",
-      '<span>Transport</span><div style="height:9px;background:#132334;border:1px solid #7396ad;margin-top:4px"><i style="display:block;height:100%;background:#32a6ee;transform-origin:left"></i></div>');
+      '<span>Xe vận tải</span><div style="height:9px;background:#132334;border:1px solid #7396ad;margin-top:4px"><i style="display:block;height:100%;background:#32a6ee;transform-origin:left"></i></div>');
     transportHealth.style.width = "min(360px, 65vw)";
     transportHealth.style.textAlign = "center";
     bossHealth.hidden = transportHealth.hidden = true;
@@ -1844,7 +1844,7 @@
     let c = li(
         "div",
         "h-obj",
-        '<div class="h-k">Objective</div><div class="h-obj-t"></div><div class="h-relays"><span>Relays</span><i></i><i></i><i></i><b>0/3</b></div>',
+        '<div class="h-k">Nhiệm vụ</div><div class="h-obj-t"></div><div class="h-relays"><span>Trạm</span><i></i><i></i><i></i><b>0/3</b></div>',
       ),
       u = c.querySelector(".h-obj-t"),
       h = c.querySelector(".h-relays"),
@@ -1883,7 +1883,7 @@
       S = li(
         "div",
         "h-health",
-        '<div class="h-k">Vitals</div><div class="h-hp-row"><b class="h-hp-n">100</b><div class="h-hp-bar">' +
+        '<div class="h-k">Sinh lực</div><div class="h-hp-row"><b class="h-hp-n">100</b><div class="h-hp-bar">' +
           "<i></i>".repeat(10) +
           "</div></div>",
       ),
@@ -1904,7 +1904,7 @@
     let j = li(
       "div",
       "comms",
-      '<span class="comms-who">Handler</span><span class="comms-t"></span>',
+      '<span class="comms-who">Chỉ huy · Bộ đàm</span><span class="comms-t"></span>',
     );
     (j.setAttribute("role", "status"), j.setAttribute("aria-live", "polite"));
     let N = j.querySelector(".comms-t");
@@ -1974,13 +1974,13 @@
             fe &&
             le === i.time.frame &&
             !fe.weak &&
-            ((fe.weak = !0), (fe.el.innerHTML += "<em>Weak point</em>")));
+            ((fe.weak = !0), (fe.el.innerHTML += "<em>Điểm yếu</em>")));
       }),
       i.events.on("enemy:killed", (k) => {
         let ce = String(
           (k && (k.type || (k.enemy && k.enemy.type))) || "machine",
         ).toUpperCase();
-        ((fe = I.feed(`<b>${ce}</b> destroyed`)), (le = i.time.frame));
+        ((fe = I.feed(`Đã hạ <b>${ce === "MACHINE" ? "CỖ MÁY" : ce}</b>`)), (le = i.time.frame));
       }),
       i.events.on("player:hit", (k) => {
         if (!k || !k.fromPos) return;
@@ -2003,8 +2003,7 @@
       setStageCountdown(stage, seconds) {
         roundCountdown.hidden = stage == null;
         if (stage == null) return;
-        const label = "Stage " + stage + " will start in " + seconds +
-          (seconds === 1 ? " second." : " seconds.");
+        const label = "Màn " + stage + " bắt đầu sau " + seconds + " giây.";
         if (roundCountdown.textContent !== label) roundCountdown.textContent = label;
       },
       setBossHealth(value) {
@@ -2094,7 +2093,7 @@
         const hold = mode === "hold";
         promptRing.style.display = _.style.display = hold ? "" : "none";
         let _e = mode === "status" ? "" : i.input.touch
-          ? "USE"
+          ? "DÙNG"
           : i.input.gamepad && !i.input.locked
             ? "Y"
             : "E";
@@ -2102,7 +2101,7 @@
           ((X.promptKey = _e),
           (_.textContent = _e),
           _.classList.toggle("wide", _e.length > 1));
-        let Te = mode === "status" ? k : mode === "press" ? `[${_e}] ${k}` : `Hold ${_e} \u2014 ${k}`;
+        let Te = mode === "status" ? k : mode === "press" ? `[${_e}] ${k}` : `Giữ ${_e} \u2014 ${k}`;
         Te !== X.promptText && ((X.promptText = Te), (M.textContent = Te));
         let Pe = Math.round(ce * 200) / 200;
         Pe !== X.promptT &&
@@ -2111,7 +2110,12 @@
           m.classList.toggle("busy", Pe > 0));
       },
       radio(k, ce = 4.5, voice = null) {
-        k && me.push({ text: k, secs: ce, voice });
+        // UPDATE_V2: bỏ lồng tiếng, chỉ hiện phụ đề (gõ chữ dần) đủ lâu để đọc.
+        k && me.push({
+          text: k,
+          secs: ASHFALL_NO_VOICE ? Math.max(ce, subtitleSeconds(k)) : ce,
+          voice: ASHFALL_NO_VOICE ? null : voice,
+        });
       },
       clearRadio() {
         i.audio?.stopHandlerVoice?.();
@@ -2290,15 +2294,15 @@
       let Ie = dt <= Math.ceil(Ne * 0.27),
         Be =
           ve.state === "reloading"
-            ? "Reloading"
+            ? "Đang nạp đạn"
             : dt === 0
               ? xe > 0
                 ? i.input.touch
-                  ? "Reload"
-                  : "R \u2014 Reload"
-                : "Empty"
+                  ? "Nạp đạn"
+                  : "R \u2014 Nạp đạn"
+                : "Hết đạn"
               : Ie
-                ? "Low ammo"
+                ? "Sắp hết đạn"
                 : "";
       (Be !== X.cue &&
         ((X.cue = Be),
@@ -2380,6 +2384,8 @@
     }
     return (R(), I);
   }
+  const ASHFALL_DIFFICULTY_VI = { easy: "Dễ", medium: "Trung bình", hard: "Khó" };
+  const ASHFALL_QUALITY_VI = { low: "Thấp", medium: "Vừa", high: "Cao", ultra: "Siêu", test: "Kiểm thử" };
   const ASHFALL_DIFFICULTY = {
     easy: { sentryLimit: 8, enemyHealth: .55 },
     medium: { sentryLimit: 6, enemyHealth: .8 },
@@ -2413,29 +2419,30 @@
   }
   var $C = `
   <dl class="keys">
-    <div><dt>Move</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
-    <div><dt>Look</dt><dd>Mouse</dd></div>
-    <div><dt>Fire</dt><dd>Left button</dd></div>
-    <div><dt>Aim</dt><dd>Right button</dd></div>
-    <div><dt>Reload</dt><dd><kbd>R</kbd></dd></div>
-    <div><dt>Jump</dt><dd><kbd>Space</kbd></dd></div>
-    <div><dt>Sprint</dt><dd><kbd>Shift</kbd></dd></div>
-    <div><dt>Crouch</dt><dd><kbd>C</kbd> or <kbd>Ctrl</kbd></dd></div>
-    <div><dt>Melee</dt><dd><kbd>F</kbd></dd></div>
-    <div><dt>Deploy sentry</dt><dd><kbd>1</kbd></dd></div>
-    <div><dt>Resupply at an ammo crate</dt><dd><kbd>E</kbd></dd></div>
-    <div><dt>Extract at the transport when cleared</dt><dd><kbd>2</kbd></dd></div>
-    <div><dt>Pause</dt><dd><kbd>Esc</kbd> or <kbd>P</kbd></dd></div>
+    <div><dt>Di chuyển</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
+    <div><dt>Nhìn</dt><dd>Chuột</dd></div>
+    <div><dt>Bắn</dt><dd>Chuột trái</dd></div>
+    <div><dt>Ngắm</dt><dd>Chuột phải</dd></div>
+    <div><dt>Nạp đạn</dt><dd><kbd>R</kbd></dd></div>
+    <div><dt>Nhảy</dt><dd><kbd>Space</kbd></dd></div>
+    <div><dt>Chạy nhanh</dt><dd><kbd>Shift</kbd></dd></div>
+    <div><dt>Ngồi</dt><dd><kbd>C</kbd> hoặc <kbd>Ctrl</kbd></dd></div>
+    <div><dt>Cận chiến</dt><dd><kbd>F</kbd></dd></div>
+    <div><dt>Đặt súng máy</dt><dd><kbd>1</kbd></dd></div>
+    <div><dt>Kỹ năng nhân vật</dt><dd><kbd>Q</kbd></dd></div>
+    <div><dt>Tiếp đạn tại thùng đạn</dt><dd><kbd>E</kbd></dd></div>
+    <div><dt>Rút lui tại xe vận tải khi đã dọn sạch</dt><dd><kbd>2</kbd></dd></div>
+    <div><dt>Tạm dừng</dt><dd><kbd>Esc</kbd> hoặc <kbd>P</kbd></dd></div>
   </dl>`,
     ZC = `
   <dl class="keys">
-    <div><dt>Move</dt><dd>Left thumb, anywhere</dd></div>
-    <div><dt>Look</dt><dd>Drag the right side</dd></div>
-    <div><dt>Fire</dt><dd>Hold FIRE, drag to track</dd></div>
-    <div><dt>Aim</dt><dd>AIM toggles</dd></div>
-    <div><dt>Reload</dt><dd>RLD</dd></div>
-    <div><dt>Jump</dt><dd>JUMP</dd></div>
-    <div><dt>Sprint</dt><dd>Push the stick fully forward</dd></div>
+    <div><dt>Di chuyển</dt><dd>Ngón cái trái, bất kỳ đâu</dd></div>
+    <div><dt>Nhìn</dt><dd>Kéo nửa màn hình phải</dd></div>
+    <div><dt>Bắn</dt><dd>Giữ BẮN, kéo để bám mục tiêu</dd></div>
+    <div><dt>Ngắm</dt><dd>Chạm NGẮM để bật/tắt</dd></div>
+    <div><dt>Nạp đạn</dt><dd>NẠP</dd></div>
+    <div><dt>Nhảy</dt><dd>NHẢY</dd></div>
+    <div><dt>Chạy nhanh</dt><dd>Đẩy cần hết cỡ về trước</dd></div>
   </dl>`;
   function pM(i, e) {
     let t = document.getElementById("ui"),
@@ -2447,99 +2454,123 @@
     <div class="m-veil"></div>
     <div class="m-bars"><i></i><i></i></div>
 
-    <section class="m-screen m-title" data-s="title" aria-label="Saltline Ashfall">
+    <section class="m-screen m-title" data-s="title" aria-label="Ashfall — menu chính">
       <div class="m-title-main">
-        <h1 class="ashfall-title">Ashfall</h1>
-        <p class="ashfall-brief">Defend the transport. Survive four stages. Take down the Apex Spinosaurus.</p>
-        <nav class="ashfall-actions" aria-label="Main menu">
-          <button class="btn primary" data-act="deploy">Play</button>
-          <button class="btn" data-act="settings">Settings</button>
-          <button class="btn" data-act="controls">Controls</button>
-          <button class="btn" data-act="intel">Intel</button>
+        <div class="af-eyebrow"><span class="af-tag">Cập nhật V2</span><span>Chiến dịch 4 màn · Đấu trường</span></div>
+        <h1 class="ashfall-title"><span>Đấu trường tro tàn</span>Ashfall</h1>
+        <p class="ashfall-brief">Bảo vệ xe vận tải. Sống sót qua bốn màn. Hạ gục Spinosaurus Đầu Đàn.</p>
+        <div class="af-hero" data-f="hero">
+          <span class="af-hero-k">Chiến binh</span>
+          <b data-f="hero-name">—</b>
+          <span class="af-hero-w" data-f="hero-weapon"></span>
+          <button class="af-link" data-act="change-hero" type="button">Đổi</button>
+        </div>
+        <nav class="ashfall-actions" aria-label="Menu chính">
+          <button class="btn primary" data-act="deploy"><span>Vào trận</span><kbd>Enter</kbd></button>
+          <button class="btn" data-act="settings">Cài đặt</button>
+          <button class="btn" data-act="controls">Điều khiển</button>
+          <button class="btn" data-act="intel">Tình báo</button>
         </nav>
-        <button class="btn small ashfall-audio" data-act="audio" hidden>Enable audio</button>
-        <p class="m-note">Based on <strong>Saltline</strong> by Felix Rieseberg</p>
+        <p class="af-diff" data-f="title-diff"></p>
+        <button class="btn small ashfall-audio" data-act="audio" hidden>Bật âm thanh</button>
+        <p class="m-note">Dựa trên <strong>Saltline</strong> của Felix Rieseberg</p>
       </div>
+      <aside class="af-route" aria-label="Lộ trình chiến dịch">
+        <h2>Lộ trình chiến dịch</h2>
+        <ol>
+          <li><b>01</b><div><strong>Bầy Raptor</strong><span>Chặn lũ Raptor cảm tử trước khi chúng lao vào xe vận tải.</span></div></li>
+          <li><b>02</b><div><strong>Ankylo cơ giới</strong><span>Phá tháp súng trên lưng, cẩn thận khi chúng tách đàn.</span></div></li>
+          <li><b>03</b><div><strong>Hỏa ngục Giga</strong><span>Giga phun lửa tầm xa, cắn ở tầm gần. Đừng để bị kẹp.</span></div></li>
+          <li><b>04</b><div><strong>Spinosaurus Đầu Đàn</strong><span>Trùm cuối: gọi viện binh, phun lửa và bắn tia sét.</span></div></li>
+        </ol>
+        <dl class="af-keys">
+          <div><dt>Bắn / Ngắm</dt><dd>Chuột trái / phải</dd></div>
+          <div><dt>Súng máy</dt><dd><kbd>1</kbd></dd></div>
+          <div><dt>Kỹ năng</dt><dd><kbd>Q</kbd></dd></div>
+          <div><dt>Tiếp đạn</dt><dd><kbd>E</kbd></dd></div>
+        </dl>
+      </aside>
     </section>
 
-    <section class="m-screen m-card" data-s="paused" aria-label="Paused">
-      <div class="m-k">Operation on hold</div>
-      <h2 class="m-h">Paused</h2>
+    <section class="m-screen m-card" data-s="paused" aria-label="Tạm dừng">
+      <div class="m-k">Chiến dịch đang tạm hoãn</div>
+      <h2 class="m-h">Tạm dừng</h2>
       <p class="m-line" data-f="lookmode"></p>
       <div class="m-actions col">
-        <button class="btn primary" data-act="resume">Resume</button>
-        <button class="btn" data-act="settings">Settings</button>
-        <button class="btn" data-act="controls">Controls</button>
-        <button class="btn" data-act="restart">Restart campaign</button>
+        <button class="btn primary" data-act="resume">Tiếp tục</button>
+        <button class="btn" data-act="settings">Cài đặt</button>
+        <button class="btn" data-act="controls">Điều khiển</button>
+        <button class="btn" data-act="restart">Chơi lại chiến dịch</button>
       </div>
     </section>
 
-    <section class="m-screen m-card m-dead" data-s="dead" aria-label="Signal lost">
-      <div class="m-k">Mission failed</div>
-      <h2 class="m-h" data-f="dead-reason">Signal lost</h2>
-      <dl class="m-stats"><div><dt>Time survived</dt><dd data-f="dead-time">00:00</dd></div></dl>
-      <div class="m-actions col"><button class="btn primary" data-act="retry">Retry</button></div>
+    <section class="m-screen m-card m-dead" data-s="dead" aria-label="Nhiệm vụ thất bại">
+      <div class="m-k">Nhiệm vụ thất bại</div>
+      <h2 class="m-h" data-f="dead-reason">Mất tín hiệu</h2>
+      <dl class="m-stats"><div><dt>Thời gian sống sót</dt><dd data-f="dead-time">00:00</dd></div></dl>
+      <div class="m-actions col"><button class="btn primary" data-act="retry">Thử lại</button></div>
     </section>
 
-    <section class="m-screen m-card m-debrief" data-s="complete" aria-label="Debrief">
-      <div class="m-k">Campaign debrief</div>
-      <h2 class="m-h">Challenge Complete!</h2>
-      <div class="m-rating"><span>Rating</span><b data-f="rating">Clean</b></div>
+    <section class="m-screen m-card m-debrief" data-s="complete" aria-label="Tổng kết">
+      <div class="m-k">Tổng kết chiến dịch</div>
+      <h2 class="m-h">Hoàn thành thử thách!</h2>
+      <div class="m-rating"><span>Xếp hạng</span><b data-f="rating">Gọn gàng</b></div>
       <dl class="m-stats">
-        <div><dt>Time</dt><dd data-f="time">00:00</dd></div>
-        <div><dt>Accuracy</dt><dd data-f="acc">0%</dd></div>
-        <div><dt>Machines destroyed</dt><dd data-f="kills">0</dd></div>
-        <div><dt>Retries</dt><dd data-f="retries">0</dd></div>
+        <div><dt>Thời gian</dt><dd data-f="time">00:00</dd></div>
+        <div><dt>Độ chính xác</dt><dd data-f="acc">0%</dd></div>
+        <div><dt>Cỗ máy đã hạ</dt><dd data-f="kills">0</dd></div>
+        <div><dt>Số lần thử lại</dt><dd data-f="retries">0</dd></div>
       </dl>
-      <div class="m-actions col"><button class="btn primary" data-act="redeploy">Play again</button></div>
+      <div class="m-actions col"><button class="btn primary" data-act="redeploy">Chơi lại</button></div>
     </section>
 
-    <div class="panel" role="dialog" aria-modal="true" aria-label="Settings, controls and enemy intel" tabindex="-1" hidden>
+    <div class="panel" role="dialog" aria-modal="true" aria-label="Cài đặt, điều khiển và tình báo" tabindex="-1" hidden>
       <header class="panel-h">
         <div class="tabs" role="tablist">
-          <button class="tab" role="tab" data-tab="settings" aria-selected="true">Settings</button>
-          <button class="tab" role="tab" data-tab="controls" aria-selected="false">Controls</button>
-          <button class="tab" role="tab" data-tab="intel" aria-selected="false">Intel</button>
+          <button class="tab" role="tab" data-tab="settings" aria-selected="true">Cài đặt</button>
+          <button class="tab" role="tab" data-tab="controls" aria-selected="false">Điều khiển</button>
+          <button class="tab" role="tab" data-tab="intel" aria-selected="false">Tình báo</button>
         </div>
-        <button class="btn small" data-act="close-panel">Close</button>
+        <button class="btn small" data-act="close-panel">Đóng</button>
       </header>
       <div class="panel-b" data-pane="settings">
-        <div class="row"><label id="l-difficulty">Difficulty</label>
+        <div class="row"><label id="l-difficulty">Độ khó</label>
           <div class="seg" role="group" aria-labelledby="l-difficulty">
-            ${Object.keys(ASHFALL_DIFFICULTY).map(level => `<button data-difficulty="${level}" aria-pressed="false">${level[0].toUpperCase() + level.slice(1)}</button>`).join("")}
+            ${Object.keys(ASHFALL_DIFFICULTY).map(level => `<button data-difficulty="${level}" aria-pressed="false">${ASHFALL_DIFFICULTY_VI[level]}</button>`).join("")}
           </div>
         </div>
         <p class="panel-note" data-f="difficulty-note" aria-live="polite"></p>
-        <div class="row"><label id="l-q">Graphics quality</label>
-          <div class="seg" role="group" aria-labelledby="l-q">${dM.map((U) => `<button data-q="${U}" aria-pressed="false">${U}</button>`).join("")}</div></div>
-        <div class="row"><label for="s-sens">Mouse sensitivity</label><div class="slider"><input id="s-sens" type="range" min="0.2" max="3" step="0.05"><output data-o="sens"></output></div></div>
-        <div class="row"><label id="l-inv">Invert Y</label><button class="toggle" data-act="invert" aria-labelledby="l-inv" aria-pressed="false"><i></i><span>Off</span></button></div>
-        <div class="row"><label for="s-vol">Master volume</label><div class="slider"><input id="s-vol" type="range" min="0" max="100" step="1"><output data-o="vol"></output></div></div>
-        <div class="row"><label for="s-fov">Field of view</label><div class="slider"><input id="s-fov" type="range" min="60" max="95" step="1"><output data-o="fov"></output></div></div>
-        <div class="row" data-row="fs"><label id="l-fs">Display</label><button class="btn small" data-act="fullscreen" aria-labelledby="l-fs fs-t"><span id="fs-t">Enter fullscreen</span></button></div>
+        <div class="row"><label id="l-q">Chất lượng đồ họa</label>
+          <div class="seg" role="group" aria-labelledby="l-q">${dM.map((U) => `<button data-q="${U}" aria-pressed="false">${ASHFALL_QUALITY_VI[U] || U}</button>`).join("")}</div></div>
+        <div class="row"><label for="s-sens">Độ nhạy chuột</label><div class="slider"><input id="s-sens" type="range" min="0.2" max="3" step="0.05"><output data-o="sens"></output></div></div>
+        <div class="row"><label id="l-inv">Đảo trục Y</label><button class="toggle" data-act="invert" aria-labelledby="l-inv" aria-pressed="false"><i></i><span>Tắt</span></button></div>
+        <div class="row"><label for="s-vol">Âm lượng tổng</label><div class="slider"><input id="s-vol" type="range" min="0" max="100" step="1"><output data-o="vol"></output></div></div>
+        <div class="row"><label for="s-fov">Góc nhìn (FOV)</label><div class="slider"><input id="s-fov" type="range" min="60" max="95" step="1"><output data-o="fov"></output></div></div>
+        <div class="row" data-row="fs"><label id="l-fs">Hiển thị</label><button class="btn small" data-act="fullscreen" aria-labelledby="l-fs fs-t"><span id="fs-t">Bật toàn màn hình</span></button></div>
         <p class="panel-note" data-f="qnote"></p>
+        <p class="panel-note">Lời thoại không lồng tiếng — toàn bộ hiển thị bằng phụ đề tiếng Việt.</p>
       </div>
       <div class="panel-b" data-pane="controls" hidden>
-        <h3>Keyboard \xB7 Mouse</h3>${$C}
-        <p class="panel-note">If the browser will not capture the mouse, hold a mouse button and drag to look (left also fires, right also aims). Arrow keys or <kbd>I</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> turn, <kbd>Enter</kbd> fires.</p>
-        <h3>Touch</h3>${ZC}
-        <h3>Gamepad</h3>
-        <p class="panel-note">Sticks move and look \xB7 RT fire \xB7 LT aim \xB7 A jump \xB7 B crouch \xB7 X reload \xB7 L3 sprint \xB7 Start pause.</p>
+        <h3>Bàn phím \xB7 Chuột</h3>${$C}
+        <p class="panel-note">Nếu trình duyệt không khóa được chuột, hãy giữ một nút chuột và kéo để nhìn (trái đồng thời bắn, phải đồng thời ngắm). Phím mũi tên hoặc <kbd>I</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> để xoay, <kbd>Enter</kbd> để bắn.</p>
+        <h3>Cảm ứng</h3>${ZC}
+        <h3>Tay cầm</h3>
+        <p class="panel-note">Cần analog di chuyển và nhìn \xB7 RT bắn \xB7 LT ngắm \xB7 A nhảy \xB7 B ngồi \xB7 X nạp đạn \xB7 L3 chạy nhanh \xB7 Start tạm dừng.</p>
       </div>
       <div class="panel-b" data-pane="intel" hidden>
         <div class="ashfall-intel">
-          <article><h3>Raptor</h3><p>Small Raptors rush the transport. Raptors are the only enemies that can damage it. Intercept them before they detonate.</p></article>
-          <article><h3>Large Raptor</h3><p>The oversized hunter pursues you and tries to catch you in its blast. Back away when it starts charging.</p></article>
-          <article><h3>Ankylosaurus</h3><p>Priority target. Its dorsal machine gun fires accurate bursts, and larger units split into smaller Ankylo when destroyed.</p></article>
-          <article><h3>Giganotosaurus</h3><p>Breathes fire at long range and bites if you get too close.</p></article>
-          <article><h3>Purple Giganotosaurus</h3><p>Twice the size of a standard Giga, with more health and the same long-range fire and close-range bite.</p></article>
-          <article><h3>Purple Giga Minion</h3><p>As large as a standard Giga, with more health. Spino can summon another pair while it is alive.</p></article>
-          <article><h3>Apex Spinosaurus</h3><p>The campaign's final target. It summons Purple Giga Minions with its roar, breathes fire and fires a charged lightning beam. Clear its reinforcements before extracting.</p></article>
+          <article><h3>Raptor</h3><p>Raptor nhỏ lao thẳng vào xe vận tải. Chúng là kẻ địch duy nhất gây sát thương cho xe. Chặn chúng trước khi chúng phát nổ.</p></article>
+          <article><h3>Raptor khổng lồ</h3><p>Kẻ săn mồi cỡ lớn truy đuổi bạn và cố tóm bạn trong vụ nổ. Lùi lại khi nó bắt đầu lao tới.</p></article>
+          <article><h3>Ankylosaurus</h3><p>Mục tiêu ưu tiên. Súng máy trên lưng bắn loạt rất chuẩn, con lớn khi bị hạ sẽ tách thành các Ankylo nhỏ hơn.</p></article>
+          <article><h3>Giganotosaurus</h3><p>Phun lửa ở tầm xa và cắn nếu bạn đến quá gần.</p></article>
+          <article><h3>Giganotosaurus tím</h3><p>To gấp đôi Giga thường, nhiều máu hơn, vẫn phun lửa tầm xa và cắn tầm gần.</p></article>
+          <article><h3>Giga tím tay sai</h3><p>To bằng Giga thường nhưng nhiều máu hơn. Spino có thể gọi thêm một cặp khi nó còn sống.</p></article>
+          <article><h3>Spinosaurus Đầu Đàn</h3><p>Mục tiêu cuối của chiến dịch. Nó gầm để gọi Giga tím tay sai, phun lửa và bắn tia sét tích năng. Dọn sạch viện binh trước khi rút lui.</p></article>
         </div>
       </div>
     </div>
 
-    <div class="loc-card" aria-hidden="true"><i></i><b>Ashfall Arena</b><span>Secure the transport</span></div>
+    <div class="loc-card" aria-hidden="true"><i></i><b>Đấu trường Ashfall</b><span>Bảo vệ xe vận tải</span></div>
   `),
       t.appendChild(s));
     const audioButton = s.querySelector('[data-act="audio"]');
@@ -2601,7 +2632,10 @@
         button.setAttribute("aria-pressed", String(button.dataset.difficulty === n.difficulty));
       }
       const difficulty = ASHFALL_DIFFICULTY[n.difficulty];
-      c("difficulty-note").textContent = `Max ${difficulty.sentryLimit} sentries · Enemy HP ${Math.round(difficulty.enemyHealth * 100)}% · Applies when a run starts`;
+      c("title-diff").textContent = `Độ khó: ${ASHFALL_DIFFICULTY_VI[n.difficulty]} · tối đa ${difficulty.sentryLimit} súng máy · máu địch ${Math.round(difficulty.enemyHealth * 100)}%`;
+      c("hero-name").textContent = i.character?.name || "Chiến binh";
+      c("hero-weapon").textContent = i.character?.weapon?.name || "";
+      c("difficulty-note").textContent = `Tối đa ${difficulty.sentryLimit} súng máy · Máu địch ${Math.round(difficulty.enemyHealth * 100)}% · Áp dụng khi bắt đầu trận`;
       ((u.value = n.sens),
         (h.value = Math.round(n.volume * 100)),
         (f.value = n.fov),
@@ -2610,11 +2644,11 @@
         (o('[data-o="fov"]').textContent = Math.round(n.fov) + "\xB0"));
       let T = o('[data-act="invert"]');
       (T.setAttribute("aria-pressed", String(n.invertY)),
-        (T.querySelector("span").textContent = n.invertY ? "On" : "Off"),
+        (T.querySelector("span").textContent = n.invertY ? "Bật" : "Tắt"),
         (c("qnote").textContent =
           n.quality === "auto"
-            ? `Quality was picked for this device (${U || "default"}). Lower it if the frame rate struggles.`
-            : "Quality changes apply at once; shadows and reflections may take a moment to rebuild."));
+            ? `Chất lượng được chọn tự động cho máy này (${ASHFALL_QUALITY_VI[U] || U || "mặc định"}). Hạ xuống nếu game bị giật.`
+            : "Thay đổi áp dụng ngay; bóng đổ và phản chiếu có thể mất vài giây để dựng lại."));
     }
     (u.addEventListener("input", () => {
       ((n.sens = +u.value), v("sens"), g(), Wf(n));
@@ -2636,7 +2670,7 @@
       document.webkitFullscreenEnabled !== !1) ||
       (x.hidden = !0);
     function _() {
-      y.textContent = "Fullscreen is not available here";
+      y.textContent = "Không hỗ trợ toàn màn hình ở đây";
     }
     function M() {
       try {
@@ -2653,7 +2687,7 @@
       }
     }
     let E = () => {
-      y.textContent = b() ? "Exit fullscreen" : "Enter fullscreen";
+      y.textContent = b() ? "Thoát toàn màn hình" : "Bật toàn màn hình";
     };
     (document.addEventListener("fullscreenchange", E),
       document.addEventListener("webkitfullscreenchange", E));
@@ -2706,6 +2740,7 @@
       let D = T.dataset.act;
       if (D === "intel") { w("intel"); return; }
       if (D === "audio") { i.audio?.resume?.(); return; }
+      if (D === "change-hero") { location.reload(); return; }
       D === "settings"
         ? w("settings")
         : D === "controls"
@@ -2780,7 +2815,7 @@
         setLookMode(U) {
           c("lookmode").textContent = U || "";
         },
-        setDead({ time: U, reason = "Signal lost" }) {
+        setDead({ time: U, reason = "Mất tín hiệu" }) {
           c("dead-reason").textContent = reason;
           c("dead-time").textContent = O(U);
         },
@@ -2824,8 +2859,8 @@
       "NORTH-WEST",
     ],
     _l = {
-      intro: "Private, this is Handler. Move into the arena and secure the transport.",
-      low: "Run for your life, private, RUN FOR IT!",
+      intro: "Binh nhì, Chỉ huy đây. Tiến vào đấu trường và bảo vệ xe vận tải.",
+      low: "Chạy đi binh nhì, CHẠY NGAY ĐI!",
     };
   function mM(i) {
     let e = (i.render && i.render.post) || {},
@@ -2914,7 +2949,7 @@
       r.setGameplay?.(false);
       r.exitLock();
       n.enabled = false;
-      l.setDead({ time: c.time, reason: "The transport was destroyed" });
+      l.setDead({ time: c.time, reason: "Xe vận tải đã bị phá hủy" });
       M("dead");
     });
     let E = { pos: [], look: [], len: 1, t: 0 };
@@ -3029,7 +3064,7 @@
         o.show(!0),
         r.setGameplay && r.setGameplay(!0),
         C(!0),
-        o.setObjective("Enter the arena"),
+        o.setObjective("Tiến vào đấu trường"),
         M("playing"));
     }
     function C(P) {
@@ -3074,7 +3109,7 @@
             ? r.describeMode()
             : r.touch
               ? ""
-              : "Resume recaptures the mouse.",
+              : "Bấm Tiếp tục để khóa lại chuột.",
         ),
         o.show(!1),
         l.show("paused"),
@@ -3145,7 +3180,7 @@
           (c.time < 270 ? 2 : c.time < 400 ? 1 : 0) +
           (V >= 0.5 ? 2 : V >= 0.3 ? 1 : 0) +
           (c.retries === 0 ? 1 : 0),
-        L = ["Messy", "Loud", "Steady", "Clean", "Sharp", "Surgical"][Y];
+        L = ["Lộn xộn", "Ồn ào", "Vững vàng", "Gọn gàng", "Sắc bén", "Hoàn hảo"][Y];
       (l.setDebrief({
         time: c.time,
         accuracy: V,
@@ -3166,7 +3201,7 @@
             !p && u > 1.3 && ((p = !0), o.radio && o.radio(_l.intro, 4.2)),
             u > h - 0.6 &&
               !o.root?.classList.contains("on") &&
-              (o.show(!0), o.setObjective("Enter the arena")),
+              (o.show(!0), o.setObjective("Tiến vào đấu trường")),
             u >= h && (l.locationCard(!1), (e.fade = 0), T()),
             !0
           );

@@ -41,7 +41,7 @@
     campaignGame.hud = campaignHud;
     const campaign = game.campaign = createArenaCampaign(campaignGame, () => { phase = "victory"; }, () => {
       phase = "defeat";
-      reason = "Transport destroyed";
+      reason = "Xe vận tải đã bị phá hủy";
     }, {
       alive: () => player.alive || remote.alive,
       radio: (line, seconds, clip) => send({ type: "radio", line, seconds, clip }),
@@ -168,19 +168,19 @@
         .arena-lan-match button{margin-top:6px;pointer-events:auto}.arena-lan-match p{margin:0}
       </style>
       <div class="arena-lan-panel">
-        <h1>Ashfall · LAN Co-op</h1>
-        <p>Four-stage campaign · Defend the transport and extract together</p>
-        <label for="lan-difficulty">Host difficulty</label>
-        <select id="lan-difficulty"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard" selected>Hard</option></select>
-        <p>Click to aim. [1] Deploy a team sentry. [E] Resupply at an ammo crate.</p>
-        <button data-host>Host</button><button data-join>Join</button>
-        <div data-entry hidden><label for="arena-lan-code">Room code</label>
+        <h1>Ashfall · Co-op LAN</h1>
+        <p>Chiến dịch 4 màn · Cùng nhau bảo vệ xe vận tải và rút lui</p>
+        <label for="lan-difficulty">Độ khó (chủ phòng)</label>
+        <select id="lan-difficulty"><option value="easy">Dễ</option><option value="medium">Trung bình</option><option value="hard" selected>Khó</option></select>
+        <p>Bấm để ngắm. [1] Đặt súng máy đội. [Q] Kỹ năng. [E] Tiếp đạn tại thùng đạn.</p>
+        <button data-host>Tạo phòng</button><button data-join>Vào phòng</button>
+        <div data-entry hidden><label for="arena-lan-code">Mã phòng</label>
           <input id="arena-lan-code" inputmode="numeric" maxlength="6" autocomplete="off">
-          <button data-enter>Join room</button></div>
+          <button data-enter>Vào</button></div>
         <p class="arena-lan-status" data-status role="status"></p>
-        <button data-cancel hidden>Back</button>
+        <button data-cancel hidden>Quay lại</button>
       </div>
-      <div class="arena-lan-match" hidden><p data-match></p><button data-leave>Leave room</button></div>`;
+      <div class="arena-lan-match" hidden><p data-match></p><button data-leave>Rời phòng</button></div>`;
     document.getElementById("app").append(ui);
     const node = selector => ui.querySelector(selector);
     const panel = node(".arena-lan-panel"), match = node(".arena-lan-match"), entry = node("[data-entry]");
@@ -215,9 +215,9 @@
       });
       let result;
       try { result = await response.json(); }
-      catch { throw new Error("Start the game using ashfall_coop_server.py."); }
+      catch { throw new Error("Hãy chạy game bằng ashfall_coop_server.py."); }
       if (!response.ok) {
-        const error = new Error(result.error || "The host is not responding.");
+        const error = new Error(result.error || "Chủ phòng không phản hồi.");
         error.status = response.status;
         throw error;
       }
@@ -341,7 +341,7 @@
         campaignGame.runDifficulty = game.runDifficulty;
         campaign.reset();
       }
-      hud.setObjective("Enter the arena");
+      hud.setObjective("Tiến vào đấu trường");
       synced = role === "host";
       const z = spawnZ, hostX = -.8, guestX = .8;
       remote.pos.set(role === "host" ? guestX : hostX, 0, z);
@@ -361,7 +361,7 @@
       input.setGameplay?.(true);
       game.audio?.resume?.();
       hud.show(true);
-      hud.setObjective("Enter the arena");
+      hud.setObjective("Tiến vào đấu trường");
       session.state = "playing";
       game.events.emit("game:state", { state: "playing" });
       panel.hidden = true;
@@ -483,7 +483,7 @@
       }
       if (packet.type === "radio") { hud.radio(packet.line, packet.seconds, packet.clip); return; }
       if (packet.type === "music") { game.events.emit("arena:music", packet.settings); return; }
-      if (packet.type === "deployDenied") { hud.message("Cannot deploy a sentry here", 1.4); return; }
+      if (packet.type === "deployDenied") { hud.message("Không thể đặt súng máy ở đây", 1.4); return; }
       if (packet.type === "woodDenied") { hud.message(packet.message, 1.4); return; }
       if (packet.type === "woodShot" && Array.isArray(packet.from) && Array.isArray(packet.to)) {
         drawWoodAnkyloShot(game, v3(packet.from), v3(packet.to));
@@ -680,7 +680,7 @@
       } catch (error) {
         if (epoch !== generation) return;
         if ([403, 404, 410].includes(error.status)) {
-          leave(error.status === 404 ? "This co-op session has ended. Create a new room." : error.message);
+          leave(error.status === 404 ? "Phiên co-op đã kết thúc. Hãy tạo phòng mới." : error.message);
           return;
         }
         retrySince ??= performance.now();
@@ -688,10 +688,10 @@
         poseOut = null;
         worldQueue = [];
         if (performance.now() - retrySince >= 120000) {
-          leave("Relay connection timed out. Check the host and create a new room.");
+          leave("Kết nối relay quá thời gian. Kiểm tra chủ phòng rồi tạo phòng mới.");
           return;
         }
-        if (!connected) status.textContent = "Reconnecting to the relay...";
+        if (!connected) status.textContent = "Đang kết nối lại relay...";
         setTimeout(() => poll(epoch), 500);
         return;
       }
@@ -715,11 +715,11 @@
     async function joinRoom(mode) {
       const code = codeInput.value.trim();
       if (mode === "join" && !/^\d{6}$/.test(code)) {
-        status.textContent = "Enter a six-digit room code.";
+        status.textContent = "Nhập mã phòng gồm 6 chữ số.";
         return;
       }
       if (raptors.length < 9) {
-        status.textContent = "This build needs the nine campaign Raptor slots.";
+        status.textContent = "Bản build này thiếu 9 vị trí Raptor của chiến dịch.";
         return;
       }
       game.audio?.resume?.();
@@ -727,13 +727,13 @@
       hostButton.disabled = joinButton.disabled = enter.disabled = true;
       cancel.hidden = false;
       difficultyInput.disabled = true;
-      status.textContent = mode === "host" ? "Creating room..." : "Joining room...";
+      status.textContent = mode === "host" ? "Đang tạo phòng..." : "Đang vào phòng...";
       try {
         const result = await api(mode, mode === "join" ? { code, protocol: 2 } : { protocol: 2 });
         if (epoch !== generation) { api("leave", { ...result, intent: "cancel-setup" }).catch(() => {}); return; }
         role = mode;
         credentials = result;
-        status.textContent = mode === "host" ? `Room code: ${result.code} · Waiting for a teammate` : "Connecting...";
+        status.textContent = mode === "host" ? `Mã phòng: ${result.code} · Đang chờ đồng đội` : "Đang kết nối...";
         poll(epoch);
       } catch (error) {
         if (epoch === generation) leave(error.message);
@@ -767,7 +767,7 @@
     function simulate(dt, now) {
       if (!player.alive && !remote.alive) {
         phase = "defeat";
-        reason = "Both players are down";
+        reason = "Cả hai người chơi đều đã gục";
         return;
       }
       if (hostRevive.update(player.alive, remote.alive, dt)) respawn();
@@ -782,7 +782,7 @@
         if (phase === "active") {
           game.enemies.update(dt);
           if (player.alive && game.character?.weapon?.viewmodel === "raven" && input.pressed("alt")) {
-            if (!sentries.placeIce(player, "host")) hud.message("Cannot deploy an ice sentry here", 1.4);
+            if (!sentries.placeIce(player, "host")) hud.message("Không thể đặt súng máy băng ở đây", 1.4);
           }
           if (player.alive && localTriplet && input.pressed("alt")) {
             const error = game.woodAnkylos.deploy(player, "host");
@@ -816,7 +816,7 @@
     function update(dt) {
       if (!connected) return false;
       if (connectionPaused()) {
-        matchText.textContent = peerActive ? "Reconnecting to the LAN relay…" : "Waiting for teammate to reconnect…";
+        matchText.textContent = peerActive ? "Đang kết nối lại relay LAN…" : "Đang chờ đồng đội kết nối lại…";
         return false;
       }
       if (reloadTime >= 0) {
@@ -841,7 +841,7 @@
             send({ type: "deployWood", pose: pose() });
           if (player.alive && input.pressed("deploySentry")) send({ type: "deploy", pose: pose() });
           if (transportReady && player.alive && transport.nearby(player.pos)) {
-            hud.setPrompt("[2] Extract", 0, "status");
+            hud.setPrompt("[2] Rút lui", 0, "status");
             if (input.pressed("secureTransport")) send({ type: "extract", pose: pose() });
           }
         }
@@ -879,15 +879,15 @@
         if (phase === "victory") game.events.emit("arena:music", { track: "ambient" });
       }
       const observing = !player.alive && remote.alive && !ended;
-      const label = !synced ? "Synchronizing…" : phase === "entry" ? "Enter the arena"
-        : phase === "victory" ? "Challenge Complete! · Team extracted"
-        : phase === "defeat" ? (reason || "Mission failed")
-        : transportReady ? "Board the transport · [2] Extract"
-        : `Stage ${role === "host" ? campaign.stage : worldHud.stage} · Wave ${role === "host" ? campaign.wave : worldHud.wave}`;
+      const label = !synced ? "Đang đồng bộ…" : phase === "entry" ? "Tiến vào đấu trường"
+        : phase === "victory" ? "Hoàn thành thử thách! · Cả đội đã rút lui"
+        : phase === "defeat" ? (reason || "Nhiệm vụ thất bại")
+        : transportReady ? "Lên xe vận tải · [2] Rút lui"
+        : `Màn ${role === "host" ? campaign.stage : worldHud.stage} · Đợt ${role === "host" ? campaign.wave : worldHud.wave}`;
       const seconds = role === "host" ? hostRevive.seconds() : guestReviveSeconds;
-      const spectating = !observing ? "" : seconds === null ? " · Respawn at the next stage"
-        : ` · Respawning in ${seconds}s`;
-      const text = `${role === "host" ? "HOST" : "GUEST"} · ${label}${spectating} · ${lanPing}ms`;
+      const spectating = !observing ? "" : seconds === null ? " · Hồi sinh ở màn tiếp theo"
+        : ` · Hồi sinh sau ${seconds}s`;
+      const text = `${role === "host" ? "CHỦ PHÒNG" : "KHÁCH"} · ${label}${spectating} · ${lanPing}ms`;
       if (matchText.textContent !== text) matchText.textContent = text;
       weapon.setVisible?.(!observing && !ended);
       if (observing) {

@@ -6695,6 +6695,7 @@ void main() {
 
     function playHandlerVoice(key) {
       stopHandlerVoice();
+      if (ASHFALL_NO_VOICE) return; // UPDATE_V2: tắt lồng tiếng, chỉ dùng phụ đề
       const clip = key === "lowHealth" ? lowHealthVoice : key === "purple" ? gigaDuoVoice : handlerAudio[key];
       if (!o() || !clip) return;
       if (!handlerBuffers.has(key)) {
@@ -7225,7 +7226,7 @@ void main() {
           (Y = Math.min(1, Math.max(Y, 0.6) + 0.15)));
       }),
       ln("player:dead", () => {
-        ze("death", { gain: 1, jitter: 0 });
+        ASHFALL_NO_VOICE || ze("death", { gain: 1, jitter: 0 });
         Z = 1;
       }),
       ln("enemy:spawn", ({ enemy }) => {
@@ -7869,12 +7870,12 @@ void main() {
         },
         describeMode() {
           return f.mode === "touch"
-            ? "Touch controls active"
+            ? "Đang dùng điều khiển cảm ứng"
             : f.mode === "drag"
-              ? "Mouse capture unavailable \u2014 move the mouse to look, rest it at a screen edge to keep turning \xB7 click fires \xB7 arrows or IJKL also turn"
+              ? "Không khóa được chuột \u2014 di chuột để nhìn, để chuột ở mép màn hình để xoay tiếp \xB7 bấm để bắn \xB7 phím mũi tên hoặc IJKL cũng xoay được"
               : f.locked
-                ? "Mouse captured \u2014 Esc releases it"
-                : "Click the view to capture the mouse";
+                ? "Đã khóa chuột \u2014 nhấn Esc để thả"
+                : "Bấm vào màn hình để khóa chuột";
         },
       };
     function p(P) {

@@ -1,5 +1,5 @@
   const ashfallM416 = Object.freeze({
-    name: "m416 - ice",
+    name: "M416 Băng",
     audioProfile: "m416-ice",
     viewmodel: "raven",
     magazine: 60,

@@ -11,7 +11,7 @@
       ((e = document.createElement("div")),
       (e.id = "fatal"),
       document.getElementById("app").appendChild(e)),
-      (e.textContent = "Saltline could not start: " + i));
+      (e.textContent = "Không thể khởi động game: " + i));
   }
   window.addEventListener("error", (i) => {
     window.__errors.push(String(i.message));
@@ -83,13 +83,13 @@
       g > 150 && console.log(`[boot] ${h} ${g.toFixed(0)}ms`);
     }
     if (
-      (await Nr("Waking the renderer", 0.04),
+      (await Nr("Khởi động bộ dựng hình", 0.04),
       await r("render", "render", () => Hg(t), !0),
       (t.renderer = t.render.renderer),
       (t.scene = t.render.scene),
       (t.camera = t.render.camera),
       (t.viewCamera = t.render.viewCamera),
-      await Nr("Preparing arena materials", 0.12),
+      await Nr("Chuẩn bị vật liệu đấu trường", 0.12),
       await r("mats", "materials", () => Gg(t)),
       (t.physics = d3(t)),
       (t.props = Yg(t)),
@@ -144,7 +144,7 @@
           o({ cam: [...f.cam, ...(f.target || [0, 1, 0])].join(",") }));
     } else {
       if (
-        (await Nr("Loading the arena", 0.34),
+        (await Nr("Đang tải đấu trường", 0.34),
         await r("level", "level", () => buildColosseum(t), !0),
         await r("defense", "defense", () => setupRaptorDefense(t), !0),
         await r("sentryGun", "sentryGun", () => loadDefenseMesh(sentryGunData), !0),
@@ -165,9 +165,9 @@
           t.gigas = gigas;
           return gigas[0];
         }, !0),
-        await Nr("Preparing the arena", 0.5),
+        await Nr("Đang dựng đấu trường", 0.5),
         await r("backdrop", "backdrop", () => dr.backdrop()),
-        await Nr("Loading terrain", 0.58),
+        await Nr("Đang tải địa hình", 0.58),
         await r("ground", "ground", () => O1(t)),
         t.ground.stub)
       ) {
@@ -179,19 +179,19 @@
         t.scene.add(h);
       }
       (t.physics.build(),
-        await Nr("Loading tracers and smoke", 0.66),
+        await Nr("Đang tải đạn vạch và khói", 0.66),
         await r("fx", "fx", () => Cf(t)),
         await r("audio", "audio", () => (i.noaudio ? dr.audio() : c_(t))),
         (t.player = x_(t)),
         (t.combat = zv(t)),
-        await Nr("Checking the rifle", 0.74),
+        await Nr("Kiểm tra súng", 0.74),
         await r("weapon", "weapon", () => dm(t)),
-        await Nr("Preparing controls", 0.82),
+        await Nr("Chuẩn bị điều khiển", 0.82),
         await r("enemies", "enemies", () => Em(t)),
         await r("hud", "hud", () => hM(t)),
         (t.game = i.lan === "1" ? setupArenaLan(t) : mM(t)));
     }
-    await Nr("Waiting for first light", 0.92);
+    await Nr("Chờ bình minh", 0.92);
     try {
       await t.render.onLevelReady();
     } catch (h) {
@@ -217,7 +217,7 @@
       }
     (i.noweapon && t.weapon.setVisible && t.weapon.setVisible(!1),
       e && eP(t),
-      await Nr("Ready", 1),
+      await Nr("Sẵn sàng", 1),
       vM.classList.add("done"),
       setTimeout(() => {
         vM.hidden = !0;
