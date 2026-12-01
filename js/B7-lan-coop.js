@@ -507,7 +507,7 @@
       const impact = localShot(from, direction, options);
       endpoint.copy(impact?.point || origin.copy(from).addScaledVector(direction, 65));
       if (index === 1) game.fx?.tracer?.(from, endpoint);
-      send({ type: "trace", index, from: from.toArray(), to: endpoint.toArray() });
+      if (index === 0) send({ type: "trace", index, from: from.toArray(), to: endpoint.toArray() });
       return impact;
     }
     game.combat.playerShot = (from, direction, options) => {
@@ -657,7 +657,8 @@
       if (Array.isArray(a.raptors) && Array.isArray(b.raptors)) {
         out.raptors = a.raptors.map((sa, index) => {
           const sb = b.raptors[index];
-          if (!sa || !sb || sa.run !== sb.run) return sa;
+          if (!sa?.position || !sb?.position || sa.run !== sb.run ||
+              sa.yaw === undefined || sb.yaw === undefined) return sa;
           return { ...sa, position: lerpVec(sa.position, sb.position, t), yaw: lerpAngle(sa.yaw, sb.yaw, t) };
         });
       }
@@ -861,7 +862,7 @@
       difficultyInput.disabled = true;
       status.textContent = mode === "host" ? "Creating room..." : "Joining room...";
       try {
-        const result = await api(mode, mode === "join" ? { code, protocol: 2 } : { protocol: 2 });
+        const result = await api(mode, mode === "join" ? { code, protocol: 3 } : { protocol: 3 });
         if (epoch !== generation) { api("leave", { ...result, intent: "cancel-setup" }).catch(() => {}); return; }
         role = mode;
         credentials = result;
