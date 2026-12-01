@@ -2521,6 +2521,7 @@
       <div class="m-k">Co-op Victory</div>
       <h2 class="m-h">Campaign Complete</h2>
       <p class="m-line">Team extracted successfully.</p>
+      <dl class="m-stats" data-f="coop-time-stat" hidden><div><dt>Time</dt><dd data-f="coop-time"></dd></div></dl>
       <p class="m-line" data-f="result-status" role="status" hidden></p>
       <div class="m-actions col"><button class="btn primary" data-act="back-to-coop">Back to Menu</button></div>
       ` : `

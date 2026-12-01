@@ -339,7 +339,7 @@
       }
       active = false;
       game.events.emit("arena:music", { track: "ambient" });
-      countdown = stage === 3 && wave === 0 ? 6 : 2;
+      countdown = stage === 3 && wave === 0 ? (coOp ? 15 : 6) : 2;
       if (++wave === stages[stage].length) {
         stage++;
         wave = 0;

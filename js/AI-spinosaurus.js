@@ -50,6 +50,7 @@
     const purpleBeamFx = createSpinoBeamFx(game);
     const yellowBeamFx = createSpinoBeamFx(game, true);
     const roarLightningFx = createSpinoBeamFx(game, true, true);
+    const redFireFx = createSpinoBeamFx(game, false, "redfire");   // oldFire (anim "Roar"): phun lửa đỏ
     const lightningArcs = [-.36, -.24, -.12, 0, .12, .24, .36].map(angle => ({
       angle, canDamage: angle === 0 || Math.abs(angle) === .36, direction: new W(), end: new W(),
     }));
@@ -166,7 +167,7 @@
       action.play();
       activeRig.mixer.update(0);
     }
-    function hideEnergy() { purpleBeamFx.hide(); yellowBeamFx.hide(); roarLightningFx.hide(); }
+    function hideEnergy() { purpleBeamFx.hide(); yellowBeamFx.hide(); roarLightningFx.hide(); redFireFx.hide(); }
     game.events.on("player:dead", () => { hideEnergy(); audio("stop"); });
     function updateMouth() {
       if (activeRig === death) { deathMuzzle.getWorldPosition(mouth); return; }
@@ -404,12 +405,14 @@
             } else {
               const limit = 35 * SPINO_ATTACK_RANGE_SCALE;
               const hit = cast(mouth, direction, limit);
-              const reach = Math.min(hit?.dist ?? limit, (.8 + (action.time - roarOn) * 36) * SPINO_ATTACK_RANGE_SCALE);
-              game.fx?.flameJet?.(mouth, direction, { dt, reach, red: true, scale: 1.75, slope: .38,
-                hit: hit && reach >= hit.dist - .01 ? hit.point : null, normal: hit?.normal });
+              const reach = Math.min(hit?.dist ?? limit, (.8 + (action.time - roarOn) * 11) * SPINO_ATTACK_RANGE_SCALE);
+              redFireFx.fire(mouth, direction, reach, hit && reach >= hit.dist - .01 ? hit : null, dt);
               damageInJet(direction, reach, 1.3, .38, 34, dt, roarOff - roarOn);
             }
-          } else if (state === "lightning" && previous < roarOff && action.time >= roarOff) roarLightningFx.hide();
+          } else if (previous < roarOff && action.time >= roarOff) {
+            if (state === "lightning") roarLightningFx.hide();
+            else if (state === "fire") redFireFx.hide();
+          }
         }
         if (state !== "move") {
           if (finished) {
