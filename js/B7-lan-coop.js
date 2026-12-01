@@ -44,7 +44,7 @@
       reason = "Transport destroyed";
     }, {
       alive: () => player.alive || remote.alive,
-      radio: (line, seconds, clip) => send({ type: "radio", line, seconds, clip }),
+      radio: (line, seconds, clip, radioKey) => send({ type: "radio", line, seconds, clip, radioKey }),
       stageStarted(stage) {
         if (stage === stageStarted) return;
         hostRevive.reset();
@@ -149,6 +149,8 @@
     const menu = pM(game, { resume: closeMenu, "leave-room": confirmLeave });
     menu.applySettings();
     menu.root.querySelector("#l-difficulty").closest(".row").hidden = true;
+    menu.root.querySelector("#l-lang").closest(".row").hidden = true;
+    menu.root.querySelector("[data-language-note]").hidden = true;
     menu.root.querySelector('[data-f="difficulty-note"]').hidden = true;
 
     function syncPause() {
@@ -235,17 +237,18 @@
         .arena-lan-match p{margin:0}
       </style>
       <div class="arena-lan-panel">
-        <h1>Ashfall · LAN Co-op</h1>
-        <p>Four-stage campaign · Defend the transport and extract together</p>
-        <label for="lan-difficulty">Host difficulty</label>
-        <select id="lan-difficulty"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard" selected>Hard</option></select>
-        <p>Click to aim. [1] Deploy a team sentry. [Q] Use your character ability. [E] Resupply at an ammo crate.</p>
-        <button data-host>Host</button><button data-join>Join</button>
-        <div data-entry hidden><label for="arena-lan-code">Room code</label>
+        <h1>${L("Ashfall · Phối hợp LAN", "Ashfall · LAN Co-op")}</h1>
+        <p>${L("Chiến dịch 4 màn · Cùng nhau bảo vệ xe vận tải và rút lui", "Four-stage campaign · Defend the transport and extract together")}</p>
+        <label for="lan-difficulty">${L("Độ khó (chủ phòng)", "Host difficulty")}</label>
+        <select id="lan-difficulty"><option value="easy">${L("Dễ", "Easy")}</option><option value="medium">${L("Trung bình", "Medium")}</option><option value="hard" selected>${L("Khó", "Hard")}</option></select>
+        <p>${L("Bấm để ngắm. [1] Đặt súng máy đội. [Q] Kỹ năng. [E] Tiếp đạn tại thùng đạn.",
+          "Click to aim. [1] Deploy a team sentry. [Q] Use your character ability. [E] Resupply at an ammo crate.")}</p>
+        <button data-host>${L("Tạo phòng", "Host")}</button><button data-join>${L("Vào phòng", "Join")}</button>
+        <div data-entry hidden><label for="arena-lan-code">${L("Mã phòng", "Room code")}</label>
           <input id="arena-lan-code" inputmode="numeric" maxlength="6" autocomplete="off">
-          <button data-enter>Join room</button></div>
+          <button data-enter>${L("Vào phòng", "Join room")}</button></div>
         <p class="arena-lan-status" data-status role="status"></p>
-        <button data-cancel hidden>Back</button>
+        <button data-cancel hidden>${L("Quay lại", "Back")}</button>
       </div>
       <div class="arena-lan-match" hidden><p data-match></p></div>`;
     document.getElementById("app").append(ui);
@@ -570,7 +573,10 @@
         if (packet.customAudio) game.audio?.play?.("ankylo_death", { pos, gain: 1.25 });
         return;
       }
-      if (packet.type === "radio") { hud.radio(packet.line, packet.seconds, packet.clip); return; }
+      if (packet.type === "radio") {
+        hud.radio(campaignRadioText(packet.radioKey) ?? packet.line, packet.seconds, packet.clip);
+        return;
+      }
       if (packet.type === "music") { game.events.emit("arena:music", packet.settings); return; }
       if (packet.type === "deployDenied") { hud.message("Cannot deploy a sentry here", 1.4); return; }
       if (packet.type === "woodDenied") { hud.message(packet.message, 1.4); return; }
@@ -828,7 +834,9 @@
         if (epoch !== generation) { api("leave", { ...result, intent: "cancel-setup" }).catch(() => {}); return; }
         role = mode;
         credentials = result;
-        status.textContent = mode === "host" ? `Room code: ${result.code} · Waiting for a teammate` : "Connecting...";
+        status.textContent = mode === "host"
+          ? L(`Mã phòng: ${result.code} · Đang chờ đồng đội`, `Room code: ${result.code} · Waiting for a teammate`)
+          : L("Đang kết nối...", "Connecting...");
         poll(epoch);
       } catch (error) {
         if (epoch === generation) leave(error.message);

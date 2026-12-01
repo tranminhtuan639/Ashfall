@@ -1,5 +1,23 @@
 // LAN_CAMPAIGN_FULL
 // LAN_CAMPAIGN_STAGE_ONE
+  const ashfallCampaignLines = {
+    deploy: ["Đừng đứng đực ra đó, binh nhì! Nhấn [1] để đặt súng máy!", "Don't just stand there, Private! Slam [1] to deploy a sentry gun!"],
+    ankylo: ["Phát hiện địch! Ankylo cơ giới đang tới! Coi chừng tháp súng trên lưng chúng!", "Contact! Mecha ankylos inbound! Watch out for those dorsal turrets!"],
+    giga: ["Thấy không?! Hai con Giga phun lửa khổng lồ! Thoát khỏi gọng kìm trước khi bị nướng chín!", "Are you seeing this?! Two massive fire-breathing Gigas! Break out of that pincer before they roast you!"],
+    purple: ["Tiếng gầm gì thế?! Chết tiệt—hai con Giga cơ giới khổng lồ, một tím, một sét vàng! Chúng to gấp đôi mấy con kia!", "Wait... what is that roar?! Oh hell—a massive purple Mecha-Giga! That thing's twice the size of the others!"],
+    mixed: ["Tất cả cùng lúc à?! Sao lại ra nông nỗi này chứ?", "All of them at once?! How did we get here, huh?"],
+    spino: ["Đến lúc rồi, binh nhì—con đầu đàn của tất cả! Hạ con Spinosaurus đó là ta được về nhà!", "This is it, Private—the alpha of them all! Bring down that Spinosaurus and we go home!"],
+    firstCall: ["Tiếng gầm đó vừa gọi ra một Giga tím VÀ một Giga vàng à?! Dồn hỏa lực vào Spino trước khi bị áp đảo!", "Did that roar just summon TWO purple Gigas?! Focus the Spino before they overwhelm you!"],
+    halfCall: ["Nó còn dưới nửa máu và đang gọi viện binh! Hai Giga vừa xuất hiện ở cánh Tây và Đông—coi chừng hai bên, binh nhì!", "It's below half health and calling for backup! Two Gigas just spawned on the West and East flanks—watch your sides, Private!"],
+    repeatCall: ["Cái gì?! Tình báo đâu có nói vụ này! Kệ lũ Giga—tập trung vào Spinosaurus Đầu Đàn!", "What?! That wasn't in our intel! Ignore the Gigas—focus on the Apex Spinosaurus!"],
+    repeatAgain: ["Cái quái—?! Nó làm lại được nữa à?!", "What the—?! It can do that again?!"],
+    extract: ["Mục tiêu đã bị tiêu diệt! Làm tốt lắm, binh nhì. Quay về xe và nhấn [2] để rút lui!", "Target neutralized! Outstanding work, Private. Head back to the rig and press [2] to extract!"],
+  };
+  function campaignRadioText(key) {
+    const line = Object.hasOwn(ashfallCampaignLines, key) && ashfallCampaignLines[key];
+    return line ? L(...line) : null;
+  }
+
   function createArenaCampaign(game, finish, failTransport, coOp) {
     const { defense, spino, gigas = [], level, player, hud } = game;
     const { raptors, transport } = defense;
@@ -44,23 +62,11 @@
         [{ kind: "spino", side: "east", hp: 70000 }],
       ],
     ];
-    const lines = {
-      deploy: "Don't just stand there, Private! Slam [1] to deploy a sentry gun!",
-      ankylo: "Contact! Mecha ankylos inbound! Watch out for those dorsal turrets!",
-      giga: "Are you seeing this?! Two massive fire-breathing Gigas! Break out of that pincer before they roast you!",
-      purple: "Wait... what is that roar?! Oh hell—a massive purple Mecha-Giga! That thing's twice the size of the others!",
-      mixed: "All of them at once?! How did we get here, huh?",
-      spino: "This is it, Private—the alpha of them all! Bring down that Spinosaurus and we go home!",
-      firstCall: "Did that roar just summon TWO purple Gigas?! Focus the Spino before they overwhelm you!",
-      halfCall: "It's below half health and calling for backup! Two Gigas just spawned on the West and East flanks—watch your sides, Private!",
-      repeatCall: "What?! That wasn't in our intel! Ignore the Gigas—focus on the Apex Spinosaurus!",
-      repeatAgain: "What the—?! It can do that again?!",
-      extract: "Target neutralized! Outstanding work, Private. Head back to the rig and press [2] to extract!",
-    };
     function radio(key) {
       const clip = key === "purple" ? gigaDuoVoice : handlerAudio[key];
-      coOp?.radio(lines[key], (clip?.seconds ?? 4.5) + .25, clip ? key : null);
-      hud.radio(lines[key], (clip?.seconds ?? 4.5) + .25, clip ? key : null);
+      const seconds = (clip?.seconds ?? 4.5) + .25;
+      coOp?.radio(ashfallCampaignLines[key][1], seconds, clip ? key : null, key);
+      hud.radio(campaignRadioText(key), seconds, clip ? key : null);
     }
     function queueReinforcements(specs, line) {
       // SPINO_BOUND_GIGAS_V1: only the pair summoned at half health.

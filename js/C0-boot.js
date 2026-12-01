@@ -40,21 +40,9 @@
     let i = Object.fromEntries(new URLSearchParams(location.search)),
       e = !!i.bench || location.hash === "#bench";
     e && ((i.noaudio = "1"), (i.autostart = "1"));
-    let character, startSolo = false;
-    if (!e && !i.show && !i.shot && !i.autostart && !Object.hasOwn(i, "lan")) {
-      let showModes = false;
-      do {
-        const mode = await chooseAshfallMode(vM, showModes);
-        character = await chooseAshfallCharacter(i, e, vM, true);
-        if (character) {
-          startSolo = mode === "solo";
-          i.lan = startSolo ? "0" : "1";
-        }
-        showModes = true;
-      } while (!character);
-    } else {
-      character = await chooseAshfallCharacter(i, e, vM);
-    }
+    const directMode = Object.hasOwn(i, "lan");
+    const character = await chooseAshfallCharacter(i, e, vM);
+    const startSolo = !directMode && Boolean(character) && i.lan === "0";
     let t = {
       character,
       THREE: lt,

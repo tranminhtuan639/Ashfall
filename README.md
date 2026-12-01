@@ -4,7 +4,7 @@
 
 With `ASHFALL_RELAY` unset, run `python build.py` and
 `python ashfall_coop_server.py --bind 127.0.0.1 --port 8082`.
-Open `http://127.0.0.1:8082/` in two tabs and choose **Deploy → Co-op**.
+Open `http://127.0.0.1:8082/` in two tabs and choose **Start → LAN Co-op**.
 
 ## Publish co-op on itch.io
 
@@ -19,7 +19,7 @@ Open `http://127.0.0.1:8082/` in two tabs and choose **Deploy → Co-op**.
    ```
 
 3. Upload `dist/index-itch.html` to the itch.io HTML5 project and test
-   **Deploy → Co-op** with two browsers. Copy the six-digit room code from
+   **Start → LAN Co-op** with two browsers. Copy the six-digit room code from
    **Host** to **Join**.
 4. If Render logs a blocked iframe origin, verify it belongs to the game
    and add its exact origin to the relay's `ALLOWED_ORIGINS` setting.
