@@ -1,5 +1,7 @@
 # Ashfall
 
+[Đọc bản tiếng Việt](#tiếng-việt)
+
 [![Ashfall — Arena of Ash](banner/ashfall-banner.png)](https://tranminhtuan639.itch.io/ashfall)
 
 **[Play Ashfall on itch.io](https://tranminhtuan639.itch.io/ashfall)**
@@ -62,3 +64,37 @@ Upload the ZIP to the itch.io HTML project with `index.html` at the archive root
 ## Credits
 
 Ashfall is inspired by **Saltline** by Felix Rieseberg.
+
+---
+
+## Tiếng Việt
+
+**[Chơi Ashfall trên itch.io](https://tranminhtuan639.itch.io/ashfall)**
+
+Ashfall là đồ án trò chơi bắn súng góc nhìn thứ nhất 3D chạy trực tiếp trên trình duyệt máy tính. Người chơi bảo vệ xe vận tải trong đấu trường Colosseum, vượt qua 10 đợt địch theo cấu hình của 4 giai đoạn, đối đầu Apex Spinosaurus và quay về xe để rút lui.
+
+### Cách chơi
+
+- **Chơi đơn** — Chọn Raven hoặc Triple-T, chọn độ khó Easy, Medium hoặc Hard rồi bấm **Deploy**.
+- **Co-op hai người** — Cả hai mở game và chọn **Play Co-op**. Một người bấm **Host Room** và gửi mã phòng 6 chữ số. Người còn lại bấm **Join Room** và nhập mã.
+
+Game dùng bàn phím và chuột trên trình duyệt hỗ trợ WebGL 2. Nhấn `R` để nạp đạn, `E` để tiếp đạn khi đứng gần thùng đạn, `1` để đặt súng tự động và `2` để rút lui khi ở gần xe và nhiệm vụ cho phép. Xem toàn bộ phím trong menu **Controls**.
+
+### Công nghệ và kiến trúc
+
+Game sử dụng JavaScript, Three.js và WebGL cho phần mô phỏng và đồ họa, HTML và CSS cho giao diện, Web Audio cho nhạc và hiệu ứng. Script [build.py](build.py) đóng gói mã và tài nguyên vào một tệp HTML.
+
+Chế độ chơi đơn chạy trong trình duyệt. Trong Co-op, trình duyệt chủ phòng mô phỏng trận đấu. Máy chủ chuyển tiếp Python trên Render truyền thao tác của người tham gia và các bản chụp trạng thái của chủ phòng bằng HTTP long polling. itch.io phân phối bản game, còn Render xử lý dữ liệu Co-op.
+
+### Chạy từ mã nguồn
+
+Cần Python 3.10 trở lên. Tại thư mục gốc của repo, để trống biến môi trường `ASHFALL_RELAY` rồi chạy:
+
+```sh
+python build.py
+python ashfall_coop_server.py --bind 127.0.0.1 --port 8082
+```
+
+Mở [bản local](http://127.0.0.1:8082/) để chơi. Có thể mở hai tab để thử tạo và tham gia phòng Co-op.
+
+Ashfall lấy cảm hứng từ **Saltline** của Felix Rieseberg.
