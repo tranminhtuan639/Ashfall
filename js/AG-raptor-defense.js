@@ -207,14 +207,16 @@
         game.events.emit("enemy:spawn", { enemy: raptor });
       },
       lanSnapshot() {
+        if (state === "ready") return { phase: state, run: spawnSerial };
+        if (state === "done") return { phase: state, run: spawnSerial, position: model.position.toArray() };
         return { position: model.position.toArray(), yaw: model.rotation.y, phase: state, hp: raptor.hp, scale: size ?? 1, run: spawnSerial };
       },
       lanApply(snapshot) {
-        model.position.fromArray(snapshot.position);
-        model.rotation.y = snapshot.yaw;
-        raptor.hp = snapshot.hp;
+        if (snapshot.position) model.position.fromArray(snapshot.position);
+        if (snapshot.yaw !== undefined) model.rotation.y = snapshot.yaw;
+        if (snapshot.hp !== undefined) raptor.hp = snapshot.hp;
         raptor.alive = snapshot.phase !== "ready" && snapshot.phase !== "dying" && snapshot.phase !== "done";
-        model.scale.setScalar(9 * snapshot.scale);
+        if (snapshot.scale !== undefined) model.scale.setScalar(9 * snapshot.scale);
         model.visible = snapshot.phase !== "done" && snapshot.phase !== "ready";
         if (state === snapshot.phase && spawnSerial === snapshot.run) return;
         spawnSerial = snapshot.run;

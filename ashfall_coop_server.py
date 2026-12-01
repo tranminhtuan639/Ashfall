@@ -74,7 +74,7 @@ def exchange(route, body, client_ip="-"):
                 del ROOMS[code]
                 print("[LAN] Room expired: peer inactive for 120 seconds.", flush=True)
 
-        if route in ("/lan/host", "/lan/join") and body.get("protocol") != 2:
+        if route in ("/lan/host", "/lan/join") and body.get("protocol") != 3:
             return 409, {"error": "Bản game LAN đã cũ. Tải lại trang bằng Ctrl+F5."}
 
         if route == "/lan/host":
@@ -213,9 +213,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send_error(404)
             return
-        # RAVEN_COOP_AVATAR
         asset_path = path
-        if asset_path in ("/assets/raven-coop.glb", "/assets/m416-red-dot.glb", "/assets/triple-t-coop.glb", "/assets/heroine-coop.glb"):
+        if asset_path in ("/assets/m416-red-dot.glb", "/assets/triple-t-coop.glb", "/assets/heroine-coop.glb"):
             asset = Path(__file__).resolve().parent / "assets" / Path(asset_path).name
             try:
                 with asset.open("rb") as content:
