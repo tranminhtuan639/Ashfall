@@ -1,6 +1,8 @@
 // The browser host simulates all four campaign stages. The HTTP process only relays packets.
   function setupArenaLan(game) {
-    const { player, input, weapon, hud, level, defense } = game;
+    const { player, input, hud, level, defense } = game;
+    let selectedCharacter = game.character ?? ashfallCharacters.raven;
+    let weapon;
     const { raptors, transport } = defense;
     const bosses = () => [...game.gigas, game.spino];
     const beamFrames = new Map(), replicaBeams = new Map();
@@ -17,10 +19,6 @@
       frameWoodAllies = [];
     }
     const sentries = createArenaSentries(game);
-    const difficulty = { easy: { sentryLimit: 8, enemyHealth: .55 },
-      medium: { sentryLimit: 6, enemyHealth: .8 }, hard: { sentryLimit: 4, enemyHealth: 1 } };
-    const maxHealth = game.character?.woodenHands ? 115 : 100;
-    player.maxHealth = player.health = maxHealth;
     const hostRevive = createCoopStageRevive(), guestRevive = createCoopStageRevive();
     let guestReviveId = 0, guestAppliedRevive = 0, guestReviveSeconds = null;
     const peerMaxHealth = () => remote.triplet ? 115 : 100;
@@ -119,8 +117,7 @@
     game.scene.add(avatar);
     // RAVEN_COOP_AVATAR
     const avatars = new Map(), pendingAvatars = new Set();
-    const localTriplet = game.character?.woodenHands === true;
-    const localWeapon = game.character?.weapon ?? ashfallAK47Gold;
+    const localTriplet = () => game.character?.woodenHands === true;
     const peerWeapon = () => remote.triplet ? ashfallAK47Gold
       : remote.characterKnown ? ashfallM416 : ashfallAK47Gold;
     let reloadTime = -1, localShotId = 0;
@@ -146,12 +143,13 @@
 
     const session = { state: "title", update, start() {} };
     let menuOpen = false, hostPaused = false, peerJoined = null;
-    const menu = pM(game, { resume: closeMenu, "leave-room": confirmLeave });
+    const menu = pM(game, {
+      resume: closeMenu,
+      "leave-room": () => confirmLeave(),
+      "play-solo": () => confirmLeave(true),
+      "back-to-coop": () => confirmLeave(false, true),
+    });
     menu.applySettings();
-    menu.root.querySelector("#l-difficulty").closest(".row").hidden = true;
-    menu.root.querySelector("#l-lang").closest(".row").hidden = true;
-    menu.root.querySelector("[data-language-note]").hidden = true;
-    menu.root.querySelector('[data-f="difficulty-note"]').hidden = true;
 
     function syncPause() {
       const state = hostPaused ? "paused" : "playing";
@@ -183,18 +181,37 @@
       if (player.enabled) input.requestLock?.();
     }
     let leaving = false;
-    async function confirmLeave() {
+    async function confirmLeave(playSolo = false, afterVictory = false) {
       if (leaving || !credentials) return;
-      const message = role === "host" ? "Leave and close the room for both players?" : "Leave this room?";
-      if (!window.confirm(message)) return;
+      const message = playSolo
+        ? role === "host"
+          ? L("Đóng phòng cho cả hai và chuyển sang chơi đơn?", "Close the room for both players and switch to Solo?")
+          : L("Rời phòng và chuyển sang chơi đơn?", "Leave the room and switch to Solo?")
+        : role === "host"
+          ? L("Rời và đóng phòng cho cả hai?", "Leave and close the room for both players?")
+          : L("Rời phòng này?", "Leave this room?");
+      if (!afterVictory && !window.confirm(message)) return;
       const epoch = generation;
+      const resultStatus = afterVictory ? menu.root.querySelector('[data-f="result-status"]') : null;
       leaving = true;
+      if (resultStatus) {
+        resultStatus.hidden = false;
+        resultStatus.textContent = "Returning to the co-op lobby…";
+      }
+      const finishLeave = () => {
+        if (epoch === generation) leave();
+        if (playSolo && !credentials) navigateAshfallMode("0", game.character);
+      };
       try {
         await api("leave", { ...credentials, intent: "leave-button" });
-        if (epoch === generation) leave();
+        finishLeave();
       } catch (error) {
+        if (error.status === 403 || error.status === 404 || error.status === 410) {
+          finishLeave();
+          return;
+        }
         if (epoch !== generation) return;
-        if (error.status === 403 || error.status === 404 || error.status === 410) leave();
+        if (resultStatus) resultStatus.textContent = "Could not return to the lobby. Try again.";
         else if (menuOpen) menu.setLookMode("Could not leave the room. Try again.");
         else status.textContent = "Could not leave the room. Try again.";
       } finally {
@@ -202,7 +219,7 @@
       }
     }
     window.addEventListener("keydown", event => {
-      if (!connected || event.repeat) return;
+      if (!connected || phase === "victory" || event.repeat) return;
       if (event.code === "Tab" && !event.shiftKey && !menuOpen) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -223,32 +240,36 @@
     const ui = document.createElement("section");
     ui.className = "arena-lan";
     ui.innerHTML = `
-      <style>
-        .arena-lan{position:absolute;inset:0;z-index:15;font:15px/1.45 system-ui,sans-serif;color:#f4e8dc;pointer-events:none}
-        .arena-lan [hidden]{display:none!important}
-        .arena-lan-panel{position:absolute;left:clamp(14px,7vw,110px);top:50%;transform:translateY(-50%);width:min(430px,calc(100% - 28px));background:#1e1512ef;border:1px solid #b5916d;padding:24px;pointer-events:auto}
-        .arena-lan h1{margin:0 0 12px;font-size:clamp(23px,6vw,38px)}
-        .arena-lan button,.arena-lan input{background:#352923;color:#fff4df;border:1px solid #a6845f;padding:8px 12px;font:inherit;border-radius:3px}
-        .arena-lan button{cursor:pointer;margin:0 6px 0 0}.arena-lan button:disabled{opacity:.55}
-        .arena-lan button:focus-visible,.arena-lan input:focus-visible{outline:2px solid #ffbc64}
-        .arena-lan input{width:96px}.arena-lan label{display:block;margin-bottom:4px}
-        .arena-lan p{margin:10px 0}.arena-lan-status{color:#ffd19c;min-height:1.5em}
-        .arena-lan-match{position:absolute;right:16px;top:90px;background:#1b1411d9;padding:9px 11px;max-width:44vw;pointer-events:none}
-        .arena-lan-match p{margin:0}
-      </style>
       <div class="arena-lan-panel">
-        <h1>${L("Ashfall · Phối hợp LAN", "Ashfall · LAN Co-op")}</h1>
-        <p>${L("Chiến dịch 4 màn · Cùng nhau bảo vệ xe vận tải và rút lui", "Four-stage campaign · Defend the transport and extract together")}</p>
-        <label for="lan-difficulty">${L("Độ khó (chủ phòng)", "Host difficulty")}</label>
-        <select id="lan-difficulty"><option value="easy">${L("Dễ", "Easy")}</option><option value="medium">${L("Trung bình", "Medium")}</option><option value="hard" selected>${L("Khó", "Hard")}</option></select>
-        <p>${L("Bấm để ngắm. [1] Đặt súng máy đội. [Q] Kỹ năng. [E] Tiếp đạn tại thùng đạn.",
-          "Click to aim. [1] Deploy a team sentry. [Q] Use your character ability. [E] Resupply at an ammo crate.")}</p>
-        <button data-host>${L("Tạo phòng", "Host")}</button><button data-join>${L("Vào phòng", "Join")}</button>
-        <div data-entry hidden><label for="arena-lan-code">${L("Mã phòng", "Room code")}</label>
-          <input id="arena-lan-code" inputmode="numeric" maxlength="6" autocomplete="off">
-          <button data-enter>${L("Vào phòng", "Join room")}</button></div>
+        <header class="arena-lan-heading">
+          <h1>${L("Chơi phối hợp", "Co-op Lobby")}</h1>
+          <p>${L("Cùng nhau bảo vệ xe vận tải và rút lui", "Defend the transport and extract together.")}</p>
+        </header>
+        <div class="arena-lan-config">
+          <div>
+            <span class="arena-lan-label">${L("Nhân vật", "Character")}</span>
+            <strong data-selected-character>${selectedCharacter.name}</strong>
+            <button class="arena-lan-link" data-choose-character>${L("Chọn nhân vật", "Choose Character")}</button>
+          </div>
+          <div>
+            <label class="arena-lan-label" for="lan-difficulty">${L("Độ khó (chủ phòng)", "Host difficulty")}</label>
+            <select id="lan-difficulty"><option value="easy">${L("Dễ", "Easy")}</option><option value="medium">${L("Trung bình", "Medium")}</option><option value="hard" selected>${L("Khó", "Hard")}</option></select>
+          </div>
+        </div>
+        <div class="arena-lan-actions">
+          <button class="btn primary" data-host>${L("Tạo phòng", "Host Room")}</button>
+          <button class="btn" data-join>${L("Vào phòng", "Join Room")}</button>
+        </div>
+        <div class="arena-lan-entry" data-entry hidden>
+          <label class="arena-lan-label" for="arena-lan-code">${L("Mã phòng", "Room code")}</label>
+          <input id="arena-lan-code" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="000000">
+          <button class="btn" data-enter>${L("Vào phòng", "Join")}</button>
+        </div>
         <p class="arena-lan-status" data-status role="status"></p>
-        <button data-cancel hidden>${L("Quay lại", "Back")}</button>
+        <footer class="arena-lan-footer">
+          <button class="arena-lan-link" data-play-solo>← ${L("Chơi đơn", "Play Solo")}</button>
+          <button class="arena-lan-link" data-cancel hidden>${L("Quay lại", "Back")}</button>
+        </footer>
       </div>
       <div class="arena-lan-match" hidden><p data-match></p></div>`;
     document.getElementById("app").append(ui);
@@ -256,6 +277,7 @@
     const panel = node(".arena-lan-panel"), match = node(".arena-lan-match"), entry = node("[data-entry]");
     const codeInput = node("input"), status = node("[data-status]"), matchText = node("[data-match]");
     const hostButton = node("[data-host]"), joinButton = node("[data-join]"), enter = node("[data-enter]");
+    const chooseCharacter = node("[data-choose-character]"), playSoloButton = node("[data-play-solo]");
     const cancel = node("[data-cancel]"), difficultyInput = node("#lan-difficulty");
     game.lan = {
       players: () => [player, remote],
@@ -272,11 +294,12 @@
         if (frame) beamFrames.set(id, frame);
         else beamFrames.delete(id);
       },
-      sentryShot: (from, to, ice = false) => send({ type: "sentry", from: from.toArray(), to: to.toArray(), ice }),
+      sentryShot: (from, to, ice = false, playSound = true) =>
+        send({ type: "sentry", from: from.toArray(), to: to.toArray(), ice, playSound }),
     };
     player.reset(level.playerStart);
     player.enabled = false;
-    weapon.setVisible?.(false);
+    weapon?.setVisible?.(false);
 
     const relayBase = "__ASHFALL_RELAY__";
     if (relayBase) {
@@ -349,7 +372,7 @@
       player.enabled = false;
       input.setGameplay?.(false);
       input.exitLock?.();
-      weapon.setVisible?.(false);
+      weapon?.setVisible?.(false);
       hud.show(false);
       for (const unit of [...raptors, ...bosses()]) unit.reset();
       game.enemies.clear();
@@ -368,6 +391,8 @@
       panel.hidden = false;
       match.hidden = entry.hidden = cancel.hidden = true;
       hostButton.disabled = joinButton.disabled = enter.disabled = keepRoom;
+      chooseCharacter.disabled = keepRoom;
+      playSoloButton.disabled = false;
       cancel.hidden = !keepRoom;
       difficultyInput.disabled = keepRoom;
       status.textContent = message;
@@ -382,16 +407,17 @@
       const move = speed < .22 ? "Rifle Idle" : player.sprinting ? "Rifle Sprint"
         : Math.abs(ahead) >= Math.abs(right) ? (ahead >= 0 ? "Rifle Walk Forward" : "Rifle Walk Backward")
         : right >= 0 ? "Rifle Strafe Right" : "Rifle Strafe Left";
-      return { move, speed, reload: reloadTime < 0 ? -1 : Math.min(2.5, reloadTime * 2.5 / localWeapon.reloadSeconds) };
+      return { move, speed, reload: reloadTime < 0 ? -1 : Math.min(2.5, reloadTime * 2.5 / game.character.weapon.reloadSeconds) };
     }
     const pose = () => ({
       ...avatarPose(),
-      character: localTriplet ? "triple-t" : game.character ? "raven" : null,
+      character: localTriplet() ? "triple-t" : "raven",
       aim: weapon.ads > .45, shot: localShotId,
       reviveAck: guestAppliedRevive,
       position: player.pos.toArray(), eye: player.eye.toArray(), yaw: player.yaw, pitch: player.pitch, grounded: player.onGround,
     });
     function startSession() {
+      player.maxHealth = localTriplet() ? 115 : 100;
       loadAlly(false);
       remote.triplet = remote.characterKnown = remote.aim = false;
       remote.shot = 0;
@@ -418,7 +444,7 @@
       lastGuestHit = remote.hit = 0;
       nextSend = nextDeploy = nextIceDeploy = nextWoodDeploy = 0;
       if (role === "host") {
-        game.runDifficulty = difficulty[difficultyInput.value] || difficulty.hard;
+        game.runDifficulty = ASHFALL_DIFFICULTY[difficultyInput.value] || ASHFALL_DIFFICULTY.hard;
         campaignGame.runDifficulty = game.runDifficulty;
         campaign.reset();
       }
@@ -591,7 +617,7 @@
         });
         game.fx?.tracer?.(from, to, { trail: false, intensity: 10,
           color: packet.ice ? 0x00f0ff : undefined, coreColor: packet.ice ? 0xc9faff : undefined });
-        game.audio?.play?.("sentry_shot", { pos: from, gain: .65 });
+        if (packet.playSound !== false) game.audio?.play?.("sentry_shot", { pos: from, gain: .65 });
         return;
       }
     }
@@ -801,14 +827,18 @@
           leave("Your teammate left. Room code: " + credentials.code + " · Waiting for a teammate", null, true);
         }
         if (data.connected && !connected) {
+          const equipped = await game.equipCharacter(selectedCharacter, () => epoch === generation);
+          if (!equipped) return;
+          weapon = equipped;
           peerJoined = data.peerJoined;
           connected = true;
           startSession();
         }
         for (const packet of newestSnapshots(data.packets)) receive(packet);
       } catch (error) {
+        if (epoch !== generation) return;
         console.error("[LAN] Could not apply relay packets", error);
-        leave("Co-op synchronization failed. Check this browser console for details.");
+        leave("Co-op synchronization failed. Check this browser console for details.", "cancel-setup");
         return;
       }
       setTimeout(() => poll(epoch), connected ? 0 : 230);
@@ -826,6 +856,7 @@
       game.audio?.resume?.();
       const epoch = ++generation;
       hostButton.disabled = joinButton.disabled = enter.disabled = true;
+      chooseCharacter.disabled = playSoloButton.disabled = true;
       cancel.hidden = false;
       difficultyInput.disabled = true;
       status.textContent = mode === "host" ? "Creating room..." : "Joining room...";
@@ -834,6 +865,7 @@
         if (epoch !== generation) { api("leave", { ...result, intent: "cancel-setup" }).catch(() => {}); return; }
         role = mode;
         credentials = result;
+        playSoloButton.disabled = false;
         status.textContent = mode === "host"
           ? L(`Mã phòng: ${result.code} · Đang chờ đồng đội`, `Room code: ${result.code} · Waiting for a teammate`)
           : L("Đang kết nối...", "Connecting...");
@@ -843,6 +875,17 @@
       }
     }
     hostButton.onclick = () => joinRoom("host");
+    chooseCharacter.onclick = async () => {
+      if (credentials) return;
+      const character = await pickAshfallCharacterFromMenu(ui, chooseCharacter);
+      if (!character) return;
+      selectedCharacter = character;
+      node("[data-selected-character]").textContent = character.name;
+    };
+    playSoloButton.onclick = () => {
+      if (credentials) confirmLeave(true);
+      else navigateAshfallMode("0", selectedCharacter);
+    };
     joinButton.onclick = () => {
       entry.hidden = cancel.hidden = false;
       hostButton.disabled = joinButton.disabled = true;
@@ -887,7 +930,7 @@
           if (player.alive && game.character?.weapon?.viewmodel === "raven" && input.pressed("alt")) {
             if (!sentries.placeIce(player, "host")) hud.message("Cannot deploy an ice sentry here", 1.4);
           }
-          if (player.alive && localTriplet && input.pressed("alt")) {
+          if (player.alive && localTriplet() && input.pressed("alt")) {
             const error = game.woodAnkylos.deploy(player, "host");
             if (error) hud.message(error, 1.4);
           }
@@ -945,7 +988,7 @@
           defense.updateAmmoPickup();
           if (player.alive && game.character?.weapon?.viewmodel === "raven" && input.pressed("alt"))
             send({ type: "deployIce", pose: pose() });
-          if (player.alive && localTriplet && input.pressed("alt"))
+          if (player.alive && localTriplet() && input.pressed("alt"))
             send({ type: "deployWood", pose: pose() });
           if (player.alive && input.pressed("deploySentry")) send({ type: "deploy", pose: pose() });
           if (transportReady && player.alive && transport.nearby(player.pos)) {
@@ -985,7 +1028,15 @@
         clearReplicas();
         hud.setPrompt(null);
         game.events.emit("game:state", { state: phase === "victory" ? "complete" : "dead" });
-        if (phase === "victory") game.events.emit("arena:music", { track: "ambient" });
+        if (phase === "victory") {
+          session.state = "complete";
+          menuOpen = false;
+          match.hidden = true;
+          hud.clearRadio?.();
+          menu.root.querySelector('[data-f="result-status"]').hidden = true;
+          menu.show("complete");
+          game.events.emit("arena:music", { track: "ambient" });
+        }
       }
       const observing = !player.alive && remote.alive && !ended;
       const label = !synced ? "Synchronizing…" : phase === "entry" ? "Enter the arena"

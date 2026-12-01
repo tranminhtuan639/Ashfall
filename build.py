@@ -74,6 +74,12 @@ if "/*@inline:" in js:
     raise ValueError("Invalid inline asset marker")
 
 html = read("index.template.html").replace("{{CSS}}", read("css/ui.css")).replace("{{JS}}", js)
+html = re.sub(
+    r"\{\{FONT:(barlow-condensed-\d+\.woff2)\}\}",
+    lambda match: base64.b64encode((root / "assets/fonts" / match[1]).read_bytes()).decode("ascii"),
+    html,
+)
+html = html.replace("{{FONT_LICENSE}}", read("assets/fonts/barlow-condensed-OFL.txt"))
 
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(html, encoding="utf-8", newline="")

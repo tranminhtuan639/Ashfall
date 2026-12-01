@@ -1,28 +1,7 @@
-  // Default to English and persist an explicit language choice.
-  const ASHFALL_LANG_KEY = "ashfall.lang";
-  let ASHFALL_LANG = (() => {
-    try {
-      const saved = localStorage.getItem(ASHFALL_LANG_KEY);
-      if (saved === "en" || saved === "vi") return saved;
-    } catch {}
-    return "en";
-  })();
-  // Tiếng Việt: không lồng tiếng, chỉ phụ đề. Tiếng Anh: phát giọng gốc kèm phụ đề.
-  let ASHFALL_NO_VOICE = ASHFALL_LANG !== "en";
-  const L = (vi, en) => (ASHFALL_LANG === "en" ? en : vi);
+  const L = (_vi, en) => en;
+  const ASHFALL_COMPASS = { 0: "N", 45: "NE", 90: "E", 135: "SE", 180: "S", 225: "SW", 270: "W", 315: "NW" };
+  const compassLabel = deg => ASHFALL_COMPASS[deg];
 
-  // Thời gian giữ phụ đề trên màn hình (giây) theo độ dài câu, đủ để đọc thoải mái.
-  function subtitleSeconds(text) {
-    return Math.min(9, Math.max(3.2, 1.4 + String(text || "").length / 16));
-  }
-
-  const ASHFALL_COMPASS = {
-    vi: { 0: "B", 45: "ĐB", 90: "Đ", 135: "ĐN", 180: "N", 225: "TN", 270: "T", 315: "TB" },
-    en: { 0: "N", 45: "NE", 90: "E", 135: "SE", 180: "S", 225: "SW", 270: "W", 315: "NW" },
-  };
-  const compassLabel = deg => ASHFALL_COMPASS[ASHFALL_LANG][deg];
-
-  // Từ điển Việt → Anh cho toàn bộ chữ hiển thị (khớp nguyên câu, đã bỏ khoảng trắng hai đầu).
   const ASHFALL_EN = {
     // điều khiển
     "Di chuyển": "Move", "Nhìn": "Look", "Chuột": "Mouse", "Bắn": "Fire", "Chuột trái": "Left button",
@@ -173,7 +152,7 @@
 
   // Dịch một chuỗi hiển thị sang ngôn ngữ đang chọn (giữ khoảng trắng hai đầu).
   function trText(text) {
-    if (ASHFALL_LANG !== "en" || typeof text !== "string" || !text.trim()) return text;
+    if (typeof text !== "string" || !text.trim()) return text;
     const lead = text.match(/^\s*/)[0], tail = text.match(/\s*$/)[0];
     const core = text.trim();
     const one = part => {
@@ -191,7 +170,7 @@
 
   // Ở chế độ tiếng Anh, dịch mọi chữ được đưa vào giao diện (menu, HUD, co-op, màn tải...).
   function startAshfallTranslator() {
-    if (ASHFALL_LANG !== "en" || startAshfallTranslator.on) return;
+    if (startAshfallTranslator.on) return;
     startAshfallTranslator.on = true;
     document.documentElement.lang = "en";
     const skip = node => node.parentElement?.closest("style,script,textarea");
@@ -228,12 +207,4 @@
     });
   }
 
-  function setAshfallLang(lang, reload = false) {
-    try { localStorage.setItem(ASHFALL_LANG_KEY, lang); } catch {}
-    if (reload) { location.reload(); return; }
-    ASHFALL_LANG = lang;
-    ASHFALL_NO_VOICE = lang !== "en";
-    startAshfallTranslator();
-  }
-  document.documentElement.lang = ASHFALL_LANG;
   startAshfallTranslator();

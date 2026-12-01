@@ -2649,12 +2649,12 @@ vObjP = position; vONrm = normal; vWNrm = normalize(mat3(modelMatrix) * normal);
 
   const akGoldForegrip = /*@inline:data/akGold-foregrip.json*/ null;
 
-  async function dm(i) {
-    const loadout = i.character?.weapon ?? ashfallAK47Gold;
-    const woodenHands = i.character?.woodenHands === true;
-    const cameraKick = i.character ? loadout.cameraKick : { hip: 1, ads: .11 };
-    const gunKick = i.character ? loadout.gunKick : cameraKick;
-    const cameraShake = i.character ? loadout.cameraShake : { hip: 1, ads: .35 };
+  async function dm(i, character = i.character) {
+    const loadout = character?.weapon ?? ashfallAK47Gold;
+    const woodenHands = character?.woodenHands === true;
+    const cameraKick = character ? loadout.cameraKick : { hip: 1, ads: .11 };
+    const gunKick = character ? loadout.gunKick : cameraKick;
+    const cameraShake = character ? loadout.cameraShake : { hip: 1, ads: .35 };
     let e = new wt();
     e.name = "viewmodel-ak-gold";
     const [body, magazine, optic, foregrip] = await Promise.all([
@@ -2924,7 +2924,7 @@ vObjP = position; vONrm = normal; vWNrm = normalize(mat3(modelMatrix) * normal);
       },
       ce = { freeze: !1, reloadT: null, empty: !1, flash: !1, noFire: !1 },
       ve = {
-        name: i.character ? loadout.name : mi.name,
+        name: character ? loadout.name : mi.name,
         ammo: loadout.magazine,
         magSize: loadout.magazine,
         reserve: loadout.reserve,
@@ -3370,7 +3370,7 @@ vObjP = position; vONrm = normal; vWNrm = normalize(mat3(modelMatrix) * normal);
     }
     _e();
     // RAVEN_FIRST_PERSON
-    if (!i.character || loadout.viewmodel === "raven")
+    if (!character || loadout.viewmodel === "raven")
       installRavenViewmodel(i, ve, () => k.reload, eu.p, qv.p, eu.r);
     return ve;
   }

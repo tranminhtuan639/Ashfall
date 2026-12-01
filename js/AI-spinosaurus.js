@@ -75,6 +75,7 @@
     const summons = new Map();
     let summonKind = null, damageMultiplier = 1;
     const beamOn = 3.71, beamOff = 5.85;
+    const roarOn = 3.1, roarOff = 6.15;
     let state, action, cooldown, path, waypoint, repath, summon, afterRoar, halfHealth, halfHealthTriggered;
     let attack, queuedAttack, openingAttacks, deathRules;
     function selectAttack() {
@@ -186,7 +187,7 @@
       model.rotation.y += lt.MathUtils.clamp(turn, -2.4 * dt, 2.4 * dt);
       return Math.abs(turn) < .2;
     }
-    function damageInJet(dir, reach, radius, slope, damage, dt) {
+    function damageInJet(dir, reach, radius, slope, damage, dt, attackDuration) {
       game.woodAnkylos?.cone(mouth, dir, reach, radius, slope, damage * damageMultiplier * dt);
       offset.subVectors(target, mouth);
       const depth = offset.dot(dir);
@@ -194,7 +195,8 @@
       if (depth > 0 && depth <= reach &&
           distance * distance - depth * depth <= (radius + depth * slope) ** 2 &&
           !cast(mouth, offset.normalize(), distance)) {
-        (game.lan?.target(model.position) || game.player).damage(damage * damageMultiplier * dt, mouth);
+        const bonusRate = (game.runDifficulty?.enemyDamageBonus ?? 0) / attackDuration;
+        (game.lan?.target(model.position) || game.player).damage((damage * damageMultiplier + bonusRate) * dt, mouth);
         return true;
       }
       return false;
@@ -204,18 +206,18 @@
       const beamFx = currentBeam();
       if (length > .02) beamFx.fire(mouth, locked, length, hit, dt);
       else beamFx.hide();
-      damageInJet(locked, length, .82, 0, 48, dt);
+      damageInJet(locked, length, .82, 0, 48, dt, beamOff - beamOn);
     }
     function fireRoarLightning(dt) {
       let damaged = false;
-      const duration = action.time - 3.1;
+      const duration = action.time - roarOn;
       for (const arc of lightningArcs) {
         arc.direction.copy(direction).applyAxisAngle(up, arc.angle);
         const limit = Math.min(35, .8 + duration * 42) * SPINO_ATTACK_RANGE_SCALE * (arc.angle ? .84 : 1);
         const hit = cast(mouth, arc.direction, limit);
         const reach = hit?.dist ?? limit;
         arc.end.copy(mouth).addScaledVector(arc.direction, reach);
-        if (arc.canDamage && !damaged && damageInJet(arc.direction, reach, 1.3, .14, 34, dt)) damaged = true;
+        if (arc.canDamage && !damaged && damageInJet(arc.direction, reach, 1.3, .14, 34, dt, roarOff - roarOn)) damaged = true;
       }
       roarLightningFx.fan(mouth, lightningArcs, dt);
     }
@@ -282,8 +284,8 @@
         return enemy.alive && !invulnerable() ? { enemy: enemy, aimAt: out => hitboxes()[1].bone.getWorldPosition(out) } : null;
       },
       get status() {
-        if (isSummoning()) return " · Đang gọi viện";
-        if (state === "beam") return currentBeam().firing ? " · Đang bắn sét!" : action.time < beamOn ? " · Đang nạp sét!" : "";
+        if (isSummoning()) return " · Summoning reinforcements";
+        if (state === "beam") return currentBeam().firing ? " · Firing beam!" : action.time < beamOn ? " · Charging beam!" : "";
         return state === "lightning" ? " · Lightning burst!" : state === "fire" ? " · Fire breath!" : "";
       },
       start(position, onSummon, health = 6000, onHalfHealth, rules) {
@@ -393,7 +395,7 @@
             hideEnergy();
           }
         } else if (state === "fire" || state === "lightning") {
-          if (action.time >= 3.1 && action.time < 6.15) {
+          if (action.time >= roarOn && action.time < roarOff) {
             direction.subVectors(target, mouth);
             direction.set(Math.sin(model.rotation.y), lt.MathUtils.clamp(direction.y / Math.max(6, direction.length()), -.7, .2),
               Math.cos(model.rotation.y)).normalize();
@@ -402,12 +404,12 @@
             } else {
               const limit = 35 * SPINO_ATTACK_RANGE_SCALE;
               const hit = cast(mouth, direction, limit);
-              const reach = Math.min(hit?.dist ?? limit, (.8 + (action.time - 3.1) * 36) * SPINO_ATTACK_RANGE_SCALE);
+              const reach = Math.min(hit?.dist ?? limit, (.8 + (action.time - roarOn) * 36) * SPINO_ATTACK_RANGE_SCALE);
               game.fx?.flameJet?.(mouth, direction, { dt, reach, red: true, scale: 1.75, slope: .38,
                 hit: hit && reach >= hit.dist - .01 ? hit.point : null, normal: hit?.normal });
-              damageInJet(direction, reach, 1.3, .38, 34, dt);
+              damageInJet(direction, reach, 1.3, .38, 34, dt, roarOff - roarOn);
             }
-          } else if (state === "lightning" && previous < 6.15 && action.time >= 6.15) roarLightningFx.hide();
+          } else if (state === "lightning" && previous < roarOff && action.time >= roarOff) roarLightningFx.hide();
         }
         if (state !== "move") {
           if (finished) {

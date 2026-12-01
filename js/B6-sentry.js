@@ -16,11 +16,12 @@
     const position = new W(), forward = new W();
     const turretForward = new W(0, 0, 1);
     const barrelTip = new W(0, .324, .732);
+    const iceBarrelOffsets = [-.24, .24];
     const mountJointHeight = .55;
     const jointGeometry = new lt.SphereGeometry(.095, 12, 8);
     const aimRotation = new lt.Quaternion();
     const aimAngles = new lt.Euler(0, 0, 0, "YXZ");
-    const muzzle = new W(), activeBarrelTip = new W();
+    const muzzle = new W(), activeBarrelTip = new W(), shotEnd = new W();
     const eye = new W(), origin = new W(), aim = new W(), direction = new W();
 
     function wallDistance(from, dir, limit) {
@@ -90,8 +91,7 @@
       pivot.add(gun);
       base.add(pivot);
       if (ice) {
-        gun.position.x = -.24;
-        for (const x of [0, .24]) {
+        for (const x of iceBarrelOffsets) {
           const barrel = gun.clone();
           barrel.position.x = x;
           pivot.add(barrel);
@@ -129,19 +129,39 @@
       }
       game.scene.add(base);
       const sentry = { id, base, pivot, forward: forward.clone(), cooldown: .2, followUp: null,
-        iceOwner, shotIndex: 0, remainingBurst: 0, materials: [...materials.values()] };
+        iceOwner, remainingBurst: 0, materials: [...materials.values()] };
       sentries.push(sentry);
       return sentry;
+    }
+
+    function emitShot(hit, endpoint, ice, playSound = true) {
+      game.fx?.muzzleFlash?.(muzzle, direction, { scale: ice ? .85 : .65, color: ice ? 0x00f0ff : undefined });
+      game.fx?.tracer?.(muzzle, endpoint, { trail: false, intensity: 10, color: ice ? 0x00f0ff : undefined, coreColor: ice ? 0xc9faff : undefined });
+      if (playSound) game.audio?.play?.("sentry_shot", { pos: muzzle, gain: .65 });
+      game.lan?.sentryShot?.(muzzle, endpoint, ice, playSound);
+      if (hit?.enemy.alive) {
+        const killed = hit.enemy.damage(damage, hit.point, direction, "body") === true;
+        game.events.emit("impact", { ...hit, from: "turret", dir: direction, killed, surface: "enemy" });
+      }
     }
 
     function fire(sentry, candidates) {
       const ice = sentry.iceOwner != null;
       const sentryScale = scale * (ice ? 1.25 : 1);
-      const tip = activeBarrelTip.copy(barrelTip);
-      if (ice) tip.x = [-.24, 0, .24][sentry.shotIndex % 3];
       sentry.pivot.getWorldPosition(origin);
+      const orderedTargets = ice
+        ? candidates.slice().sort((a, b) => a.enemy.hp - b.enemy.hp)
+        : candidates
+          .filter(target => target.enemy.alive)
+          .map(target => {
+            target.aimAt(aim);
+            return { target, distanceSq: origin.distanceToSquared(aim) };
+          })
+          .filter(({ distanceSq }) => distanceSq >= 1 && distanceSq <= range ** 2)
+          .sort((a, b) => a.distanceSq - b.distanceSq)
+          .map(({ target }) => target);
       // Cast against the existing combat hitboxes so other enemies and cover can block the shot.
-      for (const target of candidates) {
+      for (const target of orderedTargets) {
         if (!target.enemy.alive) continue;
         target.aimAt(aim);
         direction.subVectors(aim, origin);
@@ -150,7 +170,7 @@
         const horizontal = Math.hypot(direction.x, direction.z);
         const pitch = Math.atan2(direction.y, horizontal) - Math.asin(barrelTip.y * sentryScale / distance);
         aimRotation.setFromEuler(aimAngles.set(-pitch, Math.atan2(direction.x, direction.z), 0));
-        muzzle.copy(tip).multiplyScalar(sentryScale).applyQuaternion(aimRotation).add(origin);
+        muzzle.copy(barrelTip).multiplyScalar(sentryScale).applyQuaternion(aimRotation).add(origin);
         direction.subVectors(muzzle, origin);
         const muzzleDistance = direction.length();
         if (wallDistance(origin, direction.normalize(), muzzleDistance) < muzzleDistance - .01) continue;
@@ -158,13 +178,18 @@
         const hit = game.enemies.raycast(muzzle, direction, wallDistance(muzzle, direction, range - muzzleDistance));
         if (hit?.enemy !== target.enemy) continue;
         sentry.pivot.quaternion.copy(aimRotation);
-        game.fx?.muzzleFlash?.(muzzle, direction, { scale: ice ? .85 : .65, color: ice ? 0x00f0ff : undefined });
-        game.fx?.tracer?.(muzzle, hit.point, { trail: false, intensity: 10, color: ice ? 0x00f0ff : undefined, coreColor: ice ? 0xc9faff : undefined });
-        game.audio?.play?.("sentry_shot", { pos: muzzle, gain: .65 });
-        game.lan?.sentryShot?.(muzzle, hit.point, ice);
-        sentry.shotIndex++;
-        const killed = hit.enemy.damage(damage, hit.point, direction, "body") === true;
-        game.events.emit("impact", { ...hit, from: "turret", dir: direction, killed, surface: "enemy" });
+        emitShot(hit, hit.point, ice);
+        if (ice) for (const x of iceBarrelOffsets) {
+          activeBarrelTip.copy(barrelTip).x = x;
+          muzzle.copy(activeBarrelTip).multiplyScalar(sentryScale).applyQuaternion(aimRotation).add(origin);
+          direction.subVectors(muzzle, origin);
+          const sideDistance = direction.length();
+          const blocked = wallDistance(origin, direction.normalize(), sideDistance) < sideDistance - .01;
+          direction.subVectors(aim, muzzle).normalize();
+          const limit = blocked ? .05 : wallDistance(muzzle, direction, range - sideDistance);
+          const sideHit = blocked ? null : game.enemies.raycast(muzzle, direction, limit);
+          emitShot(sideHit, sideHit?.point ?? shotEnd.copy(muzzle).addScaledVector(direction, limit), true, false);
+        }
         return true;
       }
       return false;
@@ -217,13 +242,11 @@
         for (const sentry of sentries) {
           sentry.cooldown -= dt;
           if (sentry.followUp != null && (sentry.followUp -= dt) <= 0) {
-            candidates.sort((a, b) => a.enemy.hp - b.enemy.hp);
             fire(sentry, candidates);
             sentry.remainingBurst--;
             sentry.followUp = sentry.remainingBurst > 0 ? secondShotDelay : null;
           }
           if (sentry.cooldown > 0 || sentry.followUp != null) continue;
-          candidates.sort((a, b) => a.enemy.hp - b.enemy.hp);
           if (fire(sentry, candidates)) {
             sentry.cooldown = Math.max(secondShotDelay, sentry.cooldown + (sentry.iceOwner == null ? interval : .3));
             sentry.remainingBurst = sentry.iceOwner == null ? 1 : 2;

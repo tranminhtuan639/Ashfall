@@ -1,21 +1,21 @@
 // LAN_CAMPAIGN_FULL
 // LAN_CAMPAIGN_STAGE_ONE
   const ashfallCampaignLines = {
-    deploy: ["Đừng đứng đực ra đó, binh nhì! Nhấn [1] để đặt súng máy!", "Don't just stand there, Private! Slam [1] to deploy a sentry gun!"],
-    ankylo: ["Phát hiện địch! Ankylo cơ giới đang tới! Coi chừng tháp súng trên lưng chúng!", "Contact! Mecha ankylos inbound! Watch out for those dorsal turrets!"],
-    giga: ["Thấy không?! Hai con Giga phun lửa khổng lồ! Thoát khỏi gọng kìm trước khi bị nướng chín!", "Are you seeing this?! Two massive fire-breathing Gigas! Break out of that pincer before they roast you!"],
-    purple: ["Tiếng gầm gì thế?! Chết tiệt—hai con Giga cơ giới khổng lồ, một tím, một sét vàng! Chúng to gấp đôi mấy con kia!", "Wait... what is that roar?! Oh hell—a massive purple Mecha-Giga! That thing's twice the size of the others!"],
-    mixed: ["Tất cả cùng lúc à?! Sao lại ra nông nỗi này chứ?", "All of them at once?! How did we get here, huh?"],
-    spino: ["Đến lúc rồi, binh nhì—con đầu đàn của tất cả! Hạ con Spinosaurus đó là ta được về nhà!", "This is it, Private—the alpha of them all! Bring down that Spinosaurus and we go home!"],
-    firstCall: ["Tiếng gầm đó vừa gọi ra một Giga tím VÀ một Giga vàng à?! Dồn hỏa lực vào Spino trước khi bị áp đảo!", "Did that roar just summon TWO purple Gigas?! Focus the Spino before they overwhelm you!"],
-    halfCall: ["Nó còn dưới nửa máu và đang gọi viện binh! Hai Giga vừa xuất hiện ở cánh Tây và Đông—coi chừng hai bên, binh nhì!", "It's below half health and calling for backup! Two Gigas just spawned on the West and East flanks—watch your sides, Private!"],
-    repeatCall: ["Cái gì?! Tình báo đâu có nói vụ này! Kệ lũ Giga—tập trung vào Spinosaurus Đầu Đàn!", "What?! That wasn't in our intel! Ignore the Gigas—focus on the Apex Spinosaurus!"],
-    repeatAgain: ["Cái quái—?! Nó làm lại được nữa à?!", "What the—?! It can do that again?!"],
-    extract: ["Mục tiêu đã bị tiêu diệt! Làm tốt lắm, binh nhì. Quay về xe và nhấn [2] để rút lui!", "Target neutralized! Outstanding work, Private. Head back to the rig and press [2] to extract!"],
+    deploy: "Don't just stand there, Private! Slam [1] to deploy a sentry gun!",
+    ankylo: "Contact! Mecha ankylos inbound! Watch out for those dorsal turrets!",
+    giga: "Are you seeing this?! Two massive fire-breathing Gigas! Break out of that pincer before they roast you!",
+    purple: "Wait... what is that roar?! Oh hell—a massive purple Mecha-Giga! That thing's twice the size of the others!",
+    mixed: "All of them at once?! How did we get here, huh?",
+    spino: "This is it, Private—the alpha of them all! Bring down that Spinosaurus and we go home!",
+    firstCall: "Did that roar just summon TWO purple Gigas?! Focus the Spino before they overwhelm you!",
+    halfCall: "It's below half health and calling for backup! Two Gigas just spawned on the West and East flanks—watch your sides, Private!",
+    repeatCall: "What?! That wasn't in our intel! Ignore the Gigas—focus on the Apex Spinosaurus!",
+    repeatAgain: "What the—?! It can do that again?!",
+    extract: "Target neutralized! Outstanding work, Private. Head back to the rig and press [2] to extract!",
   };
   function campaignRadioText(key) {
     const line = Object.hasOwn(ashfallCampaignLines, key) && ashfallCampaignLines[key];
-    return line ? L(...line) : null;
+    return line || null;
   }
 
   function createArenaCampaign(game, finish, failTransport, coOp) {
@@ -45,21 +45,21 @@
       ],
       [
         [...ring.map(side => ankylo(side, 4, 1230, 2, 345)), ...pack(flanks, 2, true)],
-        [ankylo("west", 6, 1500, 2, 500), ankylo("east", 6, 1500, 2, 500),
-          ankylo("south", 8, 5500, 3, 550, true), ...pack(flanks, 2, true)],
+        [ankylo("west", 5, 1500, 2, 500), ankylo("east", 6, 1500, 2, 500),
+          ankylo("south", 7, 12000, 4, 550, true), ...pack(flanks, 2, true)],
       ],
       [
-        [giga("west"), giga("east"), ankylo("south", 4, 1230, 2, 345), ankylo("south", 4, 1230, 2, 345)],
-        [giga("north", 33000, "purple", true), giga("south", 33000, "yellow", true)],
+        [giga("west", 15000), giga("east", 15000), ankylo("south", 4, 1230, 2, 345), ankylo("south", 4, 1230, 2, 345)],
+        [giga("north", 36000, "purple", true), giga("south", 36000, "yellow", true)],
       ],
       [
         [
-          giga("south"), giga("south", 22000, "purple"), giga("south", 22000, "yellow"),
-          ankylo("north", 4, 1230, 2, 345), ankylo("north", 8, 2000, 3, 550),
+          giga("south", 15000), giga("south", 15000, "purple"), giga("south", 15000, "yellow"),
+          ankylo("north", 4, 1230, 2, 345), ankylo("north", 7, 2000, 3, 550),
           raptor("north", 180, 1, true), raptor("north", 180, 1, true), raptor("north", 3600, 3, true),
-          giga("west", 30000, "purple", true), giga("east", 30000, "yellow", true),
+          giga("west", 21000, "purple", true), giga("east", 21000, "yellow", true),
         ],
-        [{ kind: "spino", side: "east", hp: 70000 }],
+        [{ kind: "spino", side: "east", hp: 81000 }],
       ],
     ];
     function radio(key) {
@@ -99,8 +99,8 @@
         .finally(() => { normalSlotPending = false; });
     }
     const coloredPair = () => [
-      { ...giga("north", 5500, "purple"), reinforcement: "minion" },
-      { ...giga("south", 5500, "yellow"), reinforcement: "minion" },
+      { ...giga("north", 4200, "purple"), reinforcement: "minion" },
+      { ...giga("south", 3600, "yellow"), reinforcement: "minion" },
     ];
     const isSmallReinforcement = spec => spec.reinforcement === "minion" || spec.reinforcement === "normal";
     function endSpinoReinforcements() {
@@ -120,7 +120,7 @@
         const specs = coloredPair();
         if (++purpleSummons >= 3) {
           for (const side of ["west", "east"]) {
-            specs.push({ ...giga(side, 3500, "normal"), reinforcement: "normal" });
+            specs.push({ ...giga(side, 5100, "normal"), reinforcement: "normal" });
           }
         }
         queueReinforcements(specs, purpleSummons === 2 ? "repeatCall" : "repeatAgain");
@@ -259,7 +259,7 @@
       hud.setObjective(objective());
       if (stage === 2) radio(wave === 0 ? "giga" : "purple");
       if (stage === 3) radio(wave === 0 ? "mixed" : "spino");
-      hud.message("Stage " + (stage + 1) + " / 4 · Wave " + (wave + 1) + " / " + stages[stage].length, 2.5);
+      hud.message("Stage " + (stage + 1) + " / 4 · Wave " + (wave + 1) + " / " + stages[stage].length, 2.5, "wave");
     }
     function update(dt) {
       hud.setTransportHealth(stage === 0 ? transport.health : null);

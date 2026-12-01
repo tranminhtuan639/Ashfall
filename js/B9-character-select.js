@@ -15,14 +15,47 @@
     },
     operator: {
       role: ["Chiến binh gỗ", "Timber brawler"],
-      blurb: ["Lì đòn, hỏa lực nặng. Triệu hồi hai Ankylo gỗ chiến đấu cùng bạn.",
-        "Tough with heavy firepower. Summons two wooden Ankylos to fight beside you."],
+      blurb: ["Lì đòn, hỏa lực nặng. Triệu hồi tối đa bốn Ankylo gỗ chiến đấu cùng bạn.",
+        "Tough with heavy firepower. Summons or replenishes up to four wooden Ankylos."],
       skill: ["Triệu hồi Ankylo gỗ", "Summon wooden Ankylos"],
       stats: [[["Tốc độ", "Speed"], 0.66], [["Sinh lực", "Health"], 0.8], [["Đồng minh", "Allies"], 0.9]],
       model: () => createTripleTCoopAvatar(),
     },
   };
   const pickL = pair => L(pair[0], pair[1]);
+  const characterKey = character => Object.keys(ashfallCharacters).find(key => ashfallCharacters[key] === character);
+  function preferredAshfallCharacter(key) {
+    if (Object.hasOwn(ashfallCharacters, key)) return ashfallCharacters[key];
+    try {
+      const saved = localStorage.getItem("ashfall.character");
+      if (Object.hasOwn(ashfallCharacters, saved)) return ashfallCharacters[saved];
+    } catch {}
+    return ashfallCharacters.raven;
+  }
+  function navigateAshfallMode(mode, character) {
+    const url = new URL(location.href);
+    url.searchParams.set("lan", mode);
+    url.searchParams.delete("soloRestart");
+    const key = characterKey(character);
+    if (key) url.searchParams.set("operative", key);
+    else url.searchParams.delete("operative");
+    location.replace(url);
+  }
+
+  async function pickAshfallCharacterFromMenu(root, button) {
+    if (root.inert) return null;
+    root.inert = true;
+    vM.hidden = false;
+    vM.classList.remove("done");
+    try {
+      return await chooseAshfallCharacter(vM);
+    } finally {
+      vM.classList.add("done");
+      vM.hidden = true;
+      root.inert = false;
+      button.focus();
+    }
+  }
 
   // Xem trước model 3D của nhân vật (xoay nhẹ, tư thế cầm súng) trong thẻ chọn.
   function mountCharacterPreview(canvas, key) {
@@ -91,134 +124,72 @@
   }
 
   // Luồng trước khi tải game: Menu bắt đầu → Chọn chế độ → Chọn nhân vật.
-  function chooseAshfallCharacter(params, benchmark, boot) {
-    if (benchmark || params.show || params.shot || params.autostart) {
-      return Promise.resolve(null);
-    }
+  function chooseAshfallCharacter(boot) {
     const panel = document.createElement("section");
     panel.className = "af-pick";
+    panel.dataset.screen = "hero";
     panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", "Choose your operator");
     const entries = Object.entries(ashfallCharacters);
-    let screen = Object.hasOwn(params, "lan") ? "hero" : "start";
-    let mode = params.lan === "1" ? "coop" : "solo", stopPreviews = [];
-    const clearPreviews = () => { for (const stop of stopPreviews) stop(); stopPreviews = []; };
-
+    panel.innerHTML = `
+      <header class="af-pick-h"><h1>Choose your operator</h1></header>
+      <div class="af-pick-list" role="radiogroup">${entries.map(([key, character], index) => {
+        const card = ashfallCharacterCards[key];
+        return `
+        <button type="button" class="af-pick-card" data-hero="${index}" role="radio" aria-checked="false" data-focus>
+          <span class="af-pick-n">${index + 1}</span>
+          <span class="af-pick-stage"><canvas data-preview="${key}" aria-hidden="true"></canvas><i>${L("Đang tải model…", "Loading model…")}</i></span>
+          <span class="af-pick-role">${pickL(card.role)}</span>
+          <strong class="af-pick-name">${character.name}</strong>
+          <span class="af-pick-gun">${trText(character.weapon.name)}</span>
+          <span class="af-pick-blurb">${pickL(card.blurb)}</span>
+          <span class="af-pick-stats">${card.stats.map(([label, value]) =>
+            `<span><em>${pickL(label)}</em><i style="--v:${Math.round(value * 100)}%"></i></span>`).join("")}</span>
+          <span class="af-pick-skill"><kbd>Q</kbd> ${pickL(card.skill)}</span>
+          <span class="af-pick-go">${L("Chọn", "Pick")} ${character.name}</span>
+        </button>`;
+      }).join("")}</div>
+      <footer class="af-pick-f"><button type="button" class="af-back" data-act="back" data-focus>← ${L("Quay lại", "Back")}</button>
+        <p class="af-pick-hint"><kbd>1</kbd><kbd>2</kbd> / <kbd>←</kbd><kbd>→</kbd> ${L("để chọn", "to choose")} · <kbd>Enter</kbd> ${L("xác nhận", "confirm")} · <kbd>Esc</kbd> ${L("quay lại", "back")}</p></footer>`;
+    const items = [...panel.querySelectorAll("[data-focus]")];
+    const cards = items.filter(item => item.hasAttribute("data-hero"));
     return new Promise(resolve => {
       function finish(index) {
-        clearPreviews();
-        removeEventListener("keydown", onKey, true);
-        params.lan = mode === "coop" ? "1" : "0";
-        panel.classList.add("out");
-        setTimeout(() => panel.remove(), 260);
-        resolve(entries[index][1]);
-      }
-      function go(next) {
-        clearPreviews();
-        screen = next;
-        render();
-      }
-      function focusables() { return [...panel.querySelectorAll("[data-focus]")]; }
-      function render() {
-        panel.dataset.screen = screen;
-        panel.setAttribute("aria-label", screen === "start" ? "Ashfall" : screen === "mode"
-          ? L("Chọn chế độ chơi", "Choose a mode") : L("Chọn chiến binh", "Choose your operator"));
-        if (screen === "start") {
-          panel.innerHTML = `
-            <div class="af-start">
-              <span class="af-pick-k">${L("Đấu trường tro tàn", "Arena of ash")}</span>
-              <p class="af-start-brief">${L("Bảo vệ xe vận tải. Sống sót qua bốn màn. Hạ gục Spinosaurus Đầu Đàn.",
-                "Defend the transport. Survive four stages. Take down the Apex Spinosaurus.")}</p>
-              <button class="af-start-go" type="button" data-act="start" data-focus><span>${L("Bắt đầu", "Start")}</span><kbd>Enter</kbd></button>
-              <div class="af-lang" role="group" aria-label="${L("Ngôn ngữ", "Language")}">
-                <span>${L("Ngôn ngữ", "Language")}</span>
-                <button type="button" data-lang="vi" aria-pressed="${ASHFALL_LANG === "vi"}" data-focus>Tiếng Việt</button>
-                <button type="button" data-lang="en" aria-pressed="${ASHFALL_LANG === "en"}" data-focus>English</button>
-              </div>
-              <p class="af-lang-note">${L("Tiếng Việt: phụ đề tiếng Việt, không lồng tiếng.", "English: English voice-over and subtitles.")}</p>
-            </div>`;
-        } else if (screen === "mode") {
-          const modes = [
-            ["solo", L("Chơi đơn", "Solo"), L("Chiến dịch 4 màn. Một mình bảo vệ xe vận tải trước bầy khủng long cơ giới.",
-              "Four-stage campaign. Defend the transport alone against the mecha dinosaurs."), L("1 người chơi", "1 player")],
-            ["coop", L("Co-op LAN", "LAN Co-op"), L("Hai người cùng chiến dịch. Một người tạo phòng, người kia nhập mã 6 số.",
-              "Two players, one campaign. One hosts a room, the other enters the 6-digit code."), L("2 người chơi · cần máy chủ co-op", "2 players · needs the co-op server")],
-          ];
-          panel.innerHTML = `
-            <header class="af-pick-h"><span class="af-pick-k">${L("Bước 1 / 2", "Step 1 / 2")}</span>
-              <h1>${L("Chọn chế độ chơi", "Choose a mode")}</h1></header>
-            <div class="af-mode-list">${modes.map(([id, name, text, meta], i) => `
-              <button type="button" class="af-mode" data-mode="${id}" data-focus aria-pressed="${mode === id}">
-                <span class="af-pick-n">${i + 1}</span>
-                <strong>${name}</strong><span class="af-mode-text">${text}</span><em>${meta}</em>
-              </button>`).join("")}</div>
-            <footer class="af-pick-f"><button type="button" class="af-back" data-act="back" data-focus>← ${L("Quay lại", "Back")}</button>
-              <p class="af-pick-hint"><kbd>1</kbd><kbd>2</kbd> ${L("để chọn", "to choose")} · <kbd>Esc</kbd> ${L("quay lại", "back")}</p></footer>`;
-        } else {
-          panel.innerHTML = `
-            <header class="af-pick-h"><span class="af-pick-k">${L("Bước 2 / 2", "Step 2 / 2")} · ${mode === "coop" ? L("Co-op LAN", "LAN Co-op") : L("Chơi đơn", "Solo")}</span>
-              <h1>${L("Chọn chiến binh", "Choose your operator")}</h1></header>
-            <div class="af-pick-list" role="radiogroup">${entries.map(([key, character], index) => {
-              const card = ashfallCharacterCards[key];
-              return `
-              <button type="button" class="af-pick-card" data-hero="${index}" role="radio" aria-checked="false" data-focus>
-                <span class="af-pick-n">${index + 1}</span>
-                <span class="af-pick-stage"><canvas data-preview="${key}" aria-hidden="true"></canvas><i>${L("Đang tải model…", "Loading model…")}</i></span>
-                <span class="af-pick-role">${pickL(card.role)}</span>
-                <strong class="af-pick-name">${character.name}</strong>
-                <span class="af-pick-gun">${trText(character.weapon.name)}</span>
-                <span class="af-pick-blurb">${pickL(card.blurb)}</span>
-                <span class="af-pick-stats">${card.stats.map(([label, value]) =>
-                  `<span><em>${pickL(label)}</em><i style="--v:${Math.round(value * 100)}%"></i></span>`).join("")}</span>
-                <span class="af-pick-skill"><kbd>Q</kbd> ${pickL(card.skill)}</span>
-                <span class="af-pick-go">${L("Chọn", "Pick")} ${character.name}</span>
-              </button>`;
-            }).join("")}</div>
-            <footer class="af-pick-f"><button type="button" class="af-back" data-act="back" data-focus>← ${L("Quay lại", "Back")}</button>
-              <p class="af-pick-hint"><kbd>1</kbd><kbd>2</kbd> / <kbd>←</kbd><kbd>→</kbd> ${L("để chọn", "to choose")} · <kbd>Enter</kbd> ${L("xác nhận", "confirm")} · <kbd>Esc</kbd> ${L("quay lại", "back")}</p></footer>`;
-          for (const canvas of panel.querySelectorAll("canvas[data-preview]")) {
-            stopPreviews.push(mountCharacterPreview(canvas, canvas.dataset.preview));
-          }
-          for (const card of panel.querySelectorAll(".af-pick-card")) {
-            card.addEventListener("focus", () => {
-              for (const other of panel.querySelectorAll(".af-pick-card")) other.setAttribute("aria-checked", String(other === card));
-            });
-          }
+        const character = entries[index]?.[1] ?? null;
+        if (character) {
+          try { localStorage.setItem("ashfall.character", characterKey(character)); } catch {}
         }
-        const first = screen === "mode" ? panel.querySelector(`[data-mode="${mode}"]`) : focusables()[0];
-        first?.focus({ preventScroll: true });
+        for (const stop of stopPreviews) stop();
+        removeEventListener("keydown", onKey, true);
+        panel.remove();
+        resolve(character);
       }
-      panel.addEventListener("click", event => {
-        const button = event.target.closest("button");
-        if (!button) return;
-        if (button.dataset.act === "start") go("mode");
-        else if (button.dataset.act === "back") go(screen === "hero" ? "mode" : "start");
-        else if (button.dataset.lang) {
-          if (button.dataset.lang === ASHFALL_LANG) return;
-          if (button.dataset.lang === "en") setAshfallLang("en");
-          else { setAshfallLang("vi", true); return; }
-          render();
-        } else if (button.dataset.mode) { mode = button.dataset.mode; go("hero"); }
-        else if (button.dataset.hero) finish(+button.dataset.hero);
-      });
       function onKey(event) {
-        const items = focusables();
         const current = Math.max(0, items.indexOf(document.activeElement));
-        const pick = n => {
-          if (screen === "mode") { mode = n === 0 ? "solo" : "coop"; go("hero"); }
-          else if (screen === "hero") finish(n);
-        };
-        if (event.code === "Digit1" || event.code === "Numpad1") pick(0);
-        else if (event.code === "Digit2" || event.code === "Numpad2") pick(1);
-        else if (event.code === "Escape" || event.code === "Backspace") { if (screen !== "start") go(screen === "hero" ? "mode" : "start"); }
-        else if (event.code === "Enter" && screen === "start" && !document.activeElement?.dataset.lang) go("mode");
-        else if (["ArrowRight", "ArrowDown"].includes(event.code)) items[(current + 1) % items.length]?.focus();
-        else if (["ArrowLeft", "ArrowUp"].includes(event.code)) items[(current + items.length - 1) % items.length]?.focus();
-        else return;
+        if (event.code === "Digit1" || event.code === "Numpad1") finish(0);
+        else if (event.code === "Digit2" || event.code === "Numpad2") finish(1);
+        else if (event.code === "Escape" || event.code === "Backspace") {
+          event.stopImmediatePropagation();
+          finish();
+        } else if (["ArrowRight", "ArrowDown"].includes(event.code)) {
+          items[(current + 1) % items.length]?.focus();
+        } else if (["ArrowLeft", "ArrowUp"].includes(event.code)) {
+          items[(current + items.length - 1) % items.length]?.focus();
+        } else return;
         event.preventDefault();
       }
+      for (const [index, card] of cards.entries()) {
+        card.onclick = () => finish(index);
+        card.onfocus = () => {
+          for (const other of cards) other.setAttribute("aria-checked", String(other === card));
+        };
+      }
+      panel.querySelector('[data-act="back"]').onclick = () => finish();
       boot.classList.add("picking");
       boot.append(panel);
+      const stopPreviews = [...panel.querySelectorAll("canvas[data-preview]")]
+        .map(canvas => mountCharacterPreview(canvas, canvas.dataset.preview));
       addEventListener("keydown", onKey, true);
-      render();
+      cards[0].focus({ preventScroll: true });
     }).finally(() => boot.classList.remove("picking"));
   }

@@ -505,7 +505,7 @@
       model = loaded;
     }
     game.events.on("weapon:fire", () => {
-      if (!visible) return;
+      if (!visible || game.weapon !== weapon) return;
       flashTime = .04;
       flashScale = .85 + Math.random() * .75;
       if (weapon.ads > .7) adsKick = Math.min(1.5, adsKick + 1);

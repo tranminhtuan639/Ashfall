@@ -90,6 +90,7 @@
     const coneSlope = Math.tan(.42); // độ loe của nón lửa (góc nửa nón ~24°), cả hiệu ứng lẫn vùng gây sát thương
     const flameScale = 1.6;          // kích thước hạt lửa (hiệu ứng hình ảnh)
     const hitWidth = 1.2;            // độ rộng vùng gây sát thương ngay tại miệng (m)
+    const lightningCone = { slope: coneSlope, width: hitWidth };   // để hiệu ứng sét vàng khớp đúng vùng sát thương
     const forward = new W(), origin = new W(), aim = new W(), delta = new W();
     const side = new W(), up = new W(), point = new W(), target = new W();
     const facing = new W();
@@ -173,7 +174,7 @@
       model.rotation.y += lt.MathUtils.clamp(Math.atan2(Math.sin(angle), Math.cos(angle)), -2.6 * dt, 2.6 * dt);
     }
 
-    function breathe(dt) {
+    function breathe(dt, damageBonus) {
       mouthAt();
       if (!yellow) emitAudio("giga:breath", { active: true, pos: origin });
       forward.copy(facing).normalize();
@@ -191,8 +192,8 @@
       if (yellow) {
         flame.visible = false;
         if (reach > .05) {
-          lightning ||= createSpinoBeamFx(game, true, true);
-          lightning.fire(origin, forward, reach, shot && reach >= length - .01 ? shot : null, dt);
+          lightning ||= createGigaLightningFx(game);
+          lightning.fire(origin, forward, reach, shot && reach >= length - .01 ? shot : null, dt, lightningCone);
         }
       } else {
         flame.visible = true;
@@ -234,7 +235,7 @@
       const distance = delta.length();
       if (depth > 0 && depth <= reach &&
           distance * distance - depth * depth <= (hitWidth + depth * coneSlope) ** 2 &&
-          !cast(origin, delta.normalize(), distance)) player.damage(34 * dt, origin);
+          !cast(origin, delta.normalize(), distance)) player.damage(34 * dt + damageBonus, origin);
     }
 
     function bite() {
@@ -253,7 +254,7 @@
       if (!player.alive || distance < .001 || Math.abs(point.y) > 4.1 * scale ||
           (!underHead && (depth < -2.2 * scale || depth > 3.3 * scale || lateral > 3.65 * scale))) return;
       if (!cast(origin, point.multiplyScalar(1 / distance), distance)) {
-        player.damage(32, origin);
+        player.damage(32 + (game.runDifficulty?.enemyDamageBonus ?? 0), origin);
       }
     }
 
@@ -389,7 +390,10 @@
         }
         if (state === "roar") {
           flame.visible = false;
-          if (action.time >= flameStart && action.time < flameEnd) breathe(dt);
+          if (action.time >= flameStart && action.time < flameEnd) {
+            const bonusRate = (game.runDifficulty?.enemyDamageBonus ?? 0) / (flameEnd - flameStart);
+            breathe(dt, bonusRate * dt);
+          }
           else {
             lightning?.hide();
             if (!yellow) emitAudio("giga:breath", { active: false });

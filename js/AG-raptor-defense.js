@@ -272,6 +272,7 @@
         remaining -= dt;
         if (remaining > 0) return;
         if (state === "charge") {
+          const damageBonus = game.runDifficulty?.enemyDamageBonus ?? 0;
           blast();
           game.woodAnkylos?.blast(raptor.pos.clone().setY(.7), 4, 35);
           if (huntsPlayer) {
@@ -283,10 +284,10 @@
               if (distance > .001 && distance < 4 &&
                   !game.physics.raycast(source, offset.normalize(), distance) &&
                   !game.level.raycastArena?.(source, offset, distance)) {
-                player.damage(35, raptor.pos);
+                player.damage(35 + damageBonus, raptor.pos);
               }
             }
-          } else transport.health = Math.max(0, transport.health - 25);
+          } else transport.health = Math.max(0, transport.health - (25 + damageBonus));
           state = "cooldown";
           remaining = 3;
         } else if (state === "cooldown") {
