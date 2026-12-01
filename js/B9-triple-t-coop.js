@@ -1,13 +1,6 @@
   let tripleTAvatarBuffer;
   async function createTripleTCoopAvatar() {
-    tripleTAvatarBuffer ||= fetch("./assets/triple-t-coop.glb").then(response => {
-      if (!response.ok) throw new Error("Triple-T avatar asset unavailable");
-      return response.arrayBuffer();
-    }).catch(error => {
-      tripleTAvatarBuffer = null;
-      throw error;
-    });
-    const buffer = await tripleTAvatarBuffer;
+    const buffer = tripleTAvatarBuffer ??= assetBytes(/*@inline:assets/triple-t-coop.glb*/ null);
     const header = new DataView(buffer);
     if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2) {
       throw new Error("Invalid Triple-T GLB");

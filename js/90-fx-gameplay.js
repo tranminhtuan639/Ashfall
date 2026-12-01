@@ -6698,12 +6698,11 @@ void main() {
       const clip = key === "lowHealth" ? lowHealthVoice : key === "purple" ? gigaDuoVoice : handlerAudio[key];
       if (!o() || !clip) return;
       if (!handlerBuffers.has(key)) {
-        const samples = new Int16Array(assetBytes(clip.pcm));
+        let samples = new Int16Array(assetBytes(clip.pcm));
+        // The low-health recording switches from the Handler to the player at sample 70736.
+        if (key === "lowHealth") samples = samples.subarray(0, 70736);
         const buffer = e.createBuffer(1, samples.length, 24000);
-        buffer.getChannelData(0).set(Float32Array.from(samples, (sample, index) => {
-  const gain = key === "lowHealth" && index >= 70736 ? 0.7 : 1;
-  return Math.max(-1, Math.min(1, sample * gain / 32768));
-}));
+        buffer.getChannelData(0).set(Float32Array.from(samples, sample => sample / 32768));
         handlerBuffers.set(key, buffer);
       }
       handlerVoice = { buffer: handlerBuffers.get(key), offset: 0, source: null };
@@ -7072,14 +7071,15 @@ void main() {
         he > 0.05 && ze("rifle_tail_in", { gain: te * he, jitter: 0.03 }),
         (R = e.currentTime));
     }
-    const tripleTSounds = i.character?.woodenHands
-      ? createTripleTSounds(e, H.dry, o) : null;
-    if (tripleTSounds) {
-      n.on("player:step", event => tripleTSounds.step(event?.sprint));
-      n.on("player:jump", () => tripleTSounds.jump());
-      n.on("player:hit", event => tripleTSounds.hurt(+event?.amount || 10));
+    let tripleTSounds;
+    function setCharacter(character) {
+      tripleTSounds?.setSprinting(false);
+      if (character?.woodenHands) tripleTSounds ??= createTripleTSounds(e, H.dry, o);
+      i.tripleTAudio = character?.woodenHands ? tripleTSounds : null;
     }
-    if (tripleTSounds) i.tripleTAudio = tripleTSounds;
+    n.on("player:step", event => i.tripleTAudio?.step(event?.sprint));
+    n.on("player:jump", () => i.tripleTAudio?.jump());
+    n.on("player:hit", event => i.tripleTAudio?.hurt(+event?.amount || 10));
     let ln = (te, he) => {
       n &&
         n.on &&
@@ -7225,6 +7225,7 @@ void main() {
           (Y = Math.min(1, Math.max(Y, 0.6) + 0.15)));
       }),
       ln("player:dead", () => {
+        tripleTSounds?.setSprinting(false);
         ze("death", { gain: 1, jitter: 0 });
         Z = 1;
       }),
@@ -7461,6 +7462,7 @@ void main() {
           ((Y = 0), (Z = 0));
           for (let pe of [...pn.keys()]) pe.alive === !1 && Rs(pe);
         }
+        if (ee !== "playing") tripleTSounds?.setSprinting(false);
         if (ee === "title") arenaMusic?.select("ambient");
         else if (ee === "dead" || ee === "complete") arenaMusic?.select(null);
         (ee === "complete" && Zo(),
@@ -7491,11 +7493,11 @@ void main() {
       te = Math.min(Math.max(+te || 0, 0), 0.25);
       arenaMusic?.mix(!!handlerVoice || spinoCharging);
       const player = i.player;
-      setPlayerBreath(ee === "playing" && player?.alive && player.enabled
-        ? player.sprinting && player.speed > 2
-          ? "player_sprint_breath"
-          : player.regenerating ? "player_regen_breath" : null
-        : null);
+      const playerActive = ee === "playing" && player?.alive && player.enabled;
+      const sprinting = playerActive && player.sprinting && player.speed > 2;
+      i.tripleTAudio?.setSprinting(sprinting);
+      setPlayerBreath(sprinting ? "player_sprint_breath"
+        : playerActive && player.regenerating ? "player_regen_breath" : null);
       let he = i.camera,
         pe = e.listener;
       if (he && he.matrixWorld) {
@@ -7715,6 +7717,7 @@ void main() {
         play: ze,
         playHandlerVoice,
         stopHandlerVoice,
+        setCharacter,
         loop: Be,
         update: lu,
         ready: x,
@@ -8798,7 +8801,7 @@ void main() {
           }
           return null;
         },
-        enemyShot(n, s, { damage: o = 6, range: r = 200, targetPlayer } = {}) {
+        enemyShot(n, s, { damage: o = 6, range: r = 200, targetPlayer, playerDamageBonus = 0 } = {}) {
           const physicsHit = i.physics.raycast(n, s, r);
           const a = i.level?.raycastArena?.(n, s, physicsHit?.dist ?? r) || physicsHit;
           let l = a ? a.dist : r,
@@ -8813,7 +8816,7 @@ void main() {
               zf.copy(n).addScaledVector(s, h);
               let f = Math.abs(zf.y - (c.pos.y + 0.95));
               if (Math.hypot(zf.x - c.pos.x, zf.z - c.pos.z) < 0.38 && f < 0.95)
-                return (c.damage(o, n), !0);
+                return (c.damage(o + playerDamageBonus, n), !0);
             }
           }
           if (woodHit) {

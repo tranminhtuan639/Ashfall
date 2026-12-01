@@ -190,9 +190,7 @@
       return stock;
     }
     async function loadRedDotAsset(center) {
-      const response = await fetch("./assets/m416-red-dot.glb");
-      if (!response.ok) throw new Error("M416 red dot asset unavailable");
-      const bytes = await response.arrayBuffer();
+      const bytes = assetBytes(/*@inline:assets/m416-red-dot.glb*/ null);
       const header = new DataView(bytes);
       if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2)
         throw new Error("Invalid M416 optic GLB");
@@ -346,9 +344,109 @@
     }
     let redDot;
 
+    async function loadIceRifle() {
+      const buffer = assetBytes(/*@inline:assets/m416-ice-viewmodel.glb*/ null);
+      const header = new DataView(buffer);
+      if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2) {
+        throw new Error("Invalid M416 viewmodel GLB");
+      }
+      const jsonSize = header.getUint32(12, true);
+      const data = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jsonSize)));
+      const binary = jsonSize + 28;
+      const types = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
+      const sizes = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
+      const attributes = {
+        POSITION: "position", NORMAL: "normal", TEXCOORD_0: "uv",
+      };
+      function accessor(index) {
+        const entry = data.accessors[index], view = data.bufferViews[entry.bufferView];
+        const itemSize = sizes[entry.type], Type = types[entry.componentType];
+        if (entry.sparse || (view.byteStride && view.byteStride !== itemSize * Type.BYTES_PER_ELEMENT)) {
+          throw new Error("Unsupported M416 viewmodel accessor");
+        }
+        return new lt.BufferAttribute(new Type(buffer, binary + (view.byteOffset || 0) +
+          (entry.byteOffset || 0), entry.count * itemSize), itemSize, !!entry.normalized);
+      }
+      const images = await Promise.all(data.images.map(async image => {
+        const view = data.bufferViews[image.bufferView];
+        const bytes = new Uint8Array(buffer, binary + (view.byteOffset || 0), view.byteLength);
+        const url = URL.createObjectURL(new Blob([bytes], { type: image.mimeType }));
+        try {
+          const element = new Image();
+          element.src = url;
+          await element.decode();
+          return element;
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }));
+      const textureCache = new Map();
+      function texture(ref, color = lt.NoColorSpace) {
+        if (!ref) return null;
+        const key = [ref.index, ref.texCoord || 0, color].join("/");
+        if (textureCache.has(key)) return textureCache.get(key);
+        const result = new lt.Texture(images[data.textures[ref.index].source]);
+        result.colorSpace = color;
+        result.channel = ref.texCoord || 0;
+        result.flipY = false;
+        result.needsUpdate = true;
+        textureCache.set(key, result);
+        return result;
+      }
+      const materials = data.materials.map(material => {
+        const pbr = material.pbrMetallicRoughness || {};
+        const rgba = pbr.baseColorFactor || [1, 1, 1, 1];
+        const surface = texture(pbr.metallicRoughnessTexture);
+        const transparent = material.alphaMode === "BLEND";
+        return new lt.MeshStandardMaterial({
+          color: new lt.Color().fromArray(rgba), opacity: rgba[3], transparent, depthWrite: !transparent,
+          alphaTest: material.alphaMode === "MASK" ? (material.alphaCutoff ?? .5) : 0,
+          side: material.doubleSided ? lt.DoubleSide : lt.FrontSide,
+          map: texture(pbr.baseColorTexture, lt.SRGBColorSpace),
+          normalMap: texture(material.normalTexture),
+          normalScale: new lt.Vector2().setScalar(material.normalTexture?.scale ?? 1),
+          aoMap: texture(material.occlusionTexture), aoMapIntensity: material.occlusionTexture?.strength ?? 1,
+          emissiveMap: texture(material.emissiveTexture, lt.SRGBColorSpace),
+          emissive: new lt.Color().fromArray(material.emissiveFactor || [0, 0, 0]),
+          metalness: pbr.metallicFactor ?? 1, roughness: pbr.roughnessFactor ?? 1,
+          metalnessMap: surface, roughnessMap: surface,
+        });
+      });
+
+      const root = new lt.Group();
+      const rifle = new lt.Group();
+      // Match the scale of the original first-person rifle.
+      rifle.scale.setScalar(.7093964);
+      root.add(rifle);
+      for (const id of data.nodes[0].children) {
+        const node = data.nodes[id];
+        const group = new lt.Group();
+        group.name = node.name;
+        rifle.add(group);
+        if (node.mesh == null) continue;
+        for (const part of data.meshes[node.mesh].primitives) {
+          const geometry = new lt.BufferGeometry();
+          for (const [key, index] of Object.entries(part.attributes)) {
+            if (attributes[key]) geometry.setAttribute(attributes[key], accessor(index));
+          }
+          geometry.setIndex(accessor(part.indices));
+          group.add(new lt.Mesh(geometry, materials[part.material]));
+        }
+      }
+      const magazine = rifle.getObjectByName("M416_Rifle_Magazine");
+      return {
+        root, rifle,
+        update(dt, { reload }) {
+          const pull = lt.MathUtils.smoothstep(reload, .45, .78) *
+            (1 - lt.MathUtils.smoothstep(reload, 1.35, 1.85));
+          magazine.position.set(0, -.22 * pull, .05 * pull);
+        },
+      };
+    }
+
     async function load() {
       requested = true;
-      const loaded = await createRavenCoopAvatar(true, leftHand && rightHand ? "both" : Boolean(leftHand));
+      const loaded = await loadIceRifle();
       if (leftHand) {
         const foregrip = loaded.rifle.getObjectByName("M416_Foregrip");
         const gripGeometry = foregrip.children.find(item => item.isMesh).geometry;
@@ -407,7 +505,7 @@
       model = loaded;
     }
     game.events.on("weapon:fire", () => {
-      if (!visible) return;
+      if (!visible || game.weapon !== weapon) return;
       flashTime = .04;
       flashScale = .85 + Math.random() * .75;
       if (weapon.ads > .7) adsKick = Math.min(1.5, adsKick + 1);

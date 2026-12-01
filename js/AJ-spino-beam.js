@@ -175,6 +175,8 @@
   })();
 
   function createSpinoBeamFx(game, yellow = false, boltsOnly = false, replica = false) {
+    // Gigan vàng có hiệu ứng riêng (GIGA LIGHTNING bên dưới); marker "giga" đi theo khung LAN nên replica cũng vào đây.
+    if (boltsOnly === "giga") return createGigaLightningFx(game, replica);
     const LIB = SPINO_BEAM_LIB, rand = LIB.rand, rr = LIB.rr;
     let lanId;
     const sync = frame => {
@@ -664,6 +666,448 @@
           tree(e.x, e.y + .15, e.z, ax / l, ay / l, az / l, rr(1.5, 5), 2, .32, 1.1, 900 + idx * 7 + f);
         }
         if (newTick && Math.random() < .18) strobe(e.x, e.y + .8, e.z, 500 + 300 * Math.random(), 45);
+      }
+      rib.end();
+    }
+
+    return { charge, fire, fan, hide, get firing() { return firing; } };
+  }
+
+  // ==========================================================================
+  //  GIGA LIGHTNING — "Thunder Breath": hiệu ứng sét RIÊNG của Giganotosaurus vàng
+  //
+  //  Khác Spino (tia hẹp, bện lại về 1 điểm), sét của Gigan vàng là HƠI THỞ HÌNH NÓN:
+  //    • vùng sát thương của Gigan là hình nón (loe theo coneSlope), nên hiệu ứng cũng là nón:
+  //      người chơi nhìn vào là biết chỗ nào bị trúng
+  //    • "mây tích điện" hình nón: shader nhiễu + gân điện + sóng năng lượng chạy ra xa miệng
+  //    • 2 nhát sét trục chính (dày, trắng-vàng) từ miệng tới điểm chạm
+  //    • 3 sợi xoắn ốc LOE RA theo nón (Spino thì hội tụ vào trong)
+  //    • các cung sét bắn toả khắp thể tích nón, đổi chỗ mỗi ~0.12s; cung nào chạm đất thì
+  //      bị cắt tại mặt đất (raycast, chỉ chạy mỗi lần đổi khung) và bò sát mặt đất
+  //    • khoảnh khắc châm ngòi: chớp sáng, sóng xung kích, sét nan hoa
+  //    • điểm chạm: flare, đĩa năng lượng, sóng xung kích, sét bò + bật ngược, vết cháy
+  //
+  //  API giữ nguyên như createSpinoBeamFx: charge / fire / fan / hide / firing.
+  //  Khung LAN giữ cùng bố cục [yellow, boltsOnly, kind, ...] nhưng boltsOnly = "giga",
+  //  để máy replica dựng đúng hiệu ứng này (xem dispatch ở đầu createSpinoBeamFx).
+  //  fire() nhận thêm tham số thứ 6 tuỳ chọn { slope, width } để khớp vùng sát thương
+  //  (replica không có, dùng mặc định GIGA_LIGHTNING bên dưới).
+  //  Đổi màu / độ dày / độ sáng ở GIGA_LIGHTNING.
+  // ==========================================================================
+  const GIGA_LIGHTNING = {
+    slope: Math.tan(.42),             // PHẢI khớp coneSlope trong giganotosaurus.js
+    width: 1.2,                       // PHẢI khớp hitWidth trong giganotosaurus.js
+    fill: .82,                        // hiệu ứng lấp đầy bao nhiêu % bán kính vùng sát thương (<1 để không tràn ra ngoài)
+    coneColor:  [1.00, .60, .05],     // mây tích điện: cam vàng
+    coneHot:    [1.00, .93, .50],     // chỗ nóng nhất: vàng chanh sáng
+    coneEdge:   [.92, .26, .02],      // rìa nón ngả cam đỏ (viền nhiệt)
+    boltColor:  [1.00, .74, .12],     // thân tia sét: vàng kim
+    boltHot:    [1.00, .97, .74],     // lõi: trắng ngả vàng
+    haloColor:  [1.00, .46, .03],     // quầng: hổ phách
+    fringeColor:[1.00, .24, .02],     // viền ngoài rất nhẹ: cam đỏ
+    accent:     [1.00, .78, .20],     // flare / sprite
+    discColor:  [1.00, .55, .05],     // đĩa ở điểm chạm
+    ringColor:  [1.00, .88, .42],     // sóng xung kích
+    coneIntensity: .55,               // độ sáng vỏ nón vàng bao quanh (0 = tắt hẳn vỏ, chỉ còn sét)
+    boltGain: 1.7,                    // độ sáng các nhát sét
+    strobe: 1,                        // đèn môi trường nháy theo nhát sét (0 = tắt)
+    shake: 0,                         // rung camera khi bắn (hiện đã bỏ hẳn)
+    arcs: 14,                         // số cung sét toả trong nón (tự tăng theo độ dài)
+    helix: 3,                         // số sợi xoắn ốc
+  };
+
+  function createGigaLightningFx(game, replica = false) {
+    const LIB = SPINO_BEAM_LIB, rand = LIB.rand, rr = LIB.rr, cfg = GIGA_LIGHTNING;
+    let lanId;
+    const sync = frame => {
+      if (replica || !game.lan) return;
+      lanId ??= game.lan.allocateBeam();
+      game.lan.beam(lanId, frame);
+    };
+    const V3 = a => new lt.Vector3(a[0], a[1], a[2]);
+    const U = { uTime: { value: 0 }, uLen: { value: 30 }, uEnd: { value: 0 }, uFlick: { value: 1 } };
+    const root = new lt.Group();
+    root.name = "giga-lightning-fx";
+    game.scene.add(root);
+    const add = (m, order = 20) => { m.frustumCulled = false; m.renderOrder = order; m.visible = false; root.add(m); return m; };
+    const additive = { transparent: true, blending: lt.AdditiveBlending, depthWrite: false, toneMapped: false };
+    const camPos = () => game.camera.position;
+    let firing = false, clock = 0, impactClock = 0, fireT = -1, scorchT = 0;
+    let slope = cfg.slope, width = cfg.width;
+    const tmp = new lt.Vector3(), tmp2 = new lt.Vector3(), tmp3 = new lt.Vector3(), rayDir = new lt.Vector3();
+    const axisR = new lt.Vector3(), axisU = new lt.Vector3();
+    const endP = new lt.Vector3(), endN = new lt.Vector3(0, 1, 0), scorchP = new lt.Vector3();
+    const Z = new lt.Vector3(0, 0, 1), Yup = new lt.Vector3(0, 1, 0);
+
+    // ---------------- nhịp thời gian: khung chính đổi chậm (0.12s), chi tiết + độ chớp đổi nhanh (26Hz) ----------------
+    let accF = 0, accC = 0, seedF = 1, seedC = 1, flickT = 1, flick = 1, newTick = true;
+    function advance(dt) {
+      clock += dt; U.uTime.value = clock;
+      accF += dt; accC += dt; newTick = false;
+      if (accF >= 1 / 26) {
+        accF %= 1 / 26; newTick = true;
+        seedF = (Math.random() * 1e9) | 0;
+        flickT = .8 + .3 * Math.random() + (Math.random() < .07 ? .5 : 0);   // thỉnh thoảng 1 nhát "surge"
+      }
+      if (accC >= .12) { accC = 0; seedC = (Math.random() * 1e9) | 0; }
+      flick += (flickT - flick) * Math.min(1, dt * 45);
+      U.uFlick.value = flick;
+    }
+    function basis(dir) {
+      axisR.crossVectors(dir, Math.abs(dir.y) > .95 ? Z : Yup).normalize();
+      axisU.crossVectors(axisR, dir).normalize();
+    }
+    function strobe(x, y, z, k, dist) {
+      if (!cfg.strobe) return;
+      const pool = game.render && game.render.lightPool;
+      if (pool && pool.flash) { tmp3.set(x, y, z); pool.flash(tmp3, 0xffb830, k * cfg.strobe, dist || 60, .07); }
+    }
+
+    // ---------------- mây tích điện hình nón (shader) ----------------
+    // Bán kính tại khoảng cách m kể từ miệng = (width + m * slope) * fill  -> trùng hình nón sát thương.
+    const coneVS = `
+      uniform float uTime, uLen, uW0, uSlope, uFill;
+      varying vec3 vN, vV; varying float vM; varying vec2 vCs;
+      void main(){
+        float along = position.y + .5, m = along * uLen;
+        float ang = atan(position.z, position.x);
+        float open = mix(.25, 1., smoothstep(0., 1.4, m));
+        float wob = 1. + .05 * sin(m * .9 - uTime * 30. + ang * 3.) + .03 * sin(m * 2.3 + uTime * 47. - ang * 5.);
+        float r = (uW0 + m * uSlope) * uFill * open * wob;
+        vec3 p = vec3(position.x * r, position.y, position.z * r);
+        vec4 wp = modelMatrix * vec4(p, 1.);
+        vN = normalize(normalMatrix * normal);
+        vV = normalize(cameraPosition - wp.xyz);
+        vM = m; vCs = normalize(position.xz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`;
+    const coneFS = `
+      uniform float uTime, uLen, uInt, uFlick, uEnd;
+      uniform vec3 uCol, uHot, uEdge;
+      varying vec3 vN, vV; varying float vM; varying vec2 vCs;
+      ${BEAM_NOISE_GLSL}
+      void main(){
+        float nv = abs(dot(normalize(vN), normalize(vV)));
+        float t = uTime;
+        float dens = pow(nv, 1.35);
+        float n  = fbm(vec3(vCs * 1.8, vM * .30 - t * 13.));
+        float n2 = fbm(vec3(vCs * 4.0, vM * .90 - t * 26.) + 5.1);
+        float r1 = ridge(vec3(vCs * 3.1, vM * .55 - t * 30.));
+        float r2 = ridge(vec3(vCs * 6.4 + 2., vM * 1.2 - t * 52.) + 3.3);
+        float vein = pow(r1, 9.) * .9 + pow(r2, 11.) * .8;                  // gân điện mảnh chạy dọc nón
+        float wave = pow(sin(vM * .33 - t * 28.) * .5 + .5, 7.);            // sóng năng lượng chạy ra xa miệng
+        float heat = dens * (.10 + .55 * n + .20 * n2) + vein * (.25 + .75 * dens) + wave * dens * .35;
+        heat *= smoothstep(0., .25, dens - .3 * (n2 - .2));                  // mép nón bị xói thành các lưỡi
+        heat *= 1. + 1.6 * exp(-vM * .35);                                   // năng lượng tụ ở miệng
+        float fade = smoothstep(0., 2.5, vM) * (1. - uEnd * smoothstep(uLen - 8., uLen, vM));
+        vec3 col = mix(uCol, uHot, smoothstep(.5, 1.2, heat));
+        col = mix(col, uEdge, (1. - dens) * .5);
+        gl_FragColor = vec4(col * heat * uInt * fade * uFlick, 1.);
+      }`;
+    const cone = add(new lt.Mesh(new lt.CylinderGeometry(1, 1, 1, 28, 96, true), new lt.ShaderMaterial({
+      uniforms: { uTime: U.uTime, uLen: U.uLen, uEnd: U.uEnd, uFlick: U.uFlick,
+        uW0: { value: cfg.width }, uSlope: { value: cfg.slope }, uFill: { value: cfg.fill }, uInt: { value: cfg.coneIntensity },
+        uCol: { value: V3(cfg.coneColor) }, uHot: { value: V3(cfg.coneHot) }, uEdge: { value: V3(cfg.coneEdge) } },
+      vertexShader: coneVS, fragmentShader: coneFS, side: lt.DoubleSide, ...additive,
+    })), 20);
+
+    // ---------------- flare + đĩa/sóng xung kích ----------------
+    const quad = new lt.PlaneGeometry(1, 1);
+    const flareMat = col => new lt.ShaderMaterial({
+      uniforms: { uCol: { value: V3(col) }, uInt: { value: 1 }, uSpike: { value: 1 } },
+      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
+      fragmentShader: `varying vec2 vUv; uniform vec3 uCol; uniform float uInt, uSpike;
+        void main(){ vec2 p = (vUv - .5) * 2.; float d = length(p);
+          float cr = pow(max(1. - d, 0.), 2.5), hl = exp(-d * d * 3.5) * .5;
+          float sp = uSpike * (exp(-abs(p.x) * 14.) * exp(-abs(p.y) * 1.6) + exp(-abs(p.y) * 14.) * exp(-abs(p.x) * 1.6)) * (1. - d);
+          gl_FragColor = vec4(uCol * uInt * (cr * 1.4 + hl + sp), 1.); }`,
+      side: lt.DoubleSide, ...additive,
+    });
+    const flareMouth = add(new lt.Mesh(quad, flareMat(cfg.accent)), 24);
+    const flareHit = add(new lt.Mesh(quad, flareMat(cfg.accent)), 24);
+    flareMouth.material.uniforms.uSpike.value = .35; flareHit.material.uniforms.uSpike.value = .25;
+    // uR = 0: đĩa xoáy có gân điện · uR > 0: vòng sóng bị nhiễu làm đứt đoạn
+    const discMat = col => new lt.ShaderMaterial({
+      uniforms: { uTime: U.uTime, uCol: { value: V3(col) }, uInt: { value: 1 }, uR: { value: 0 }, uW: { value: .1 } },
+      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
+      fragmentShader: `varying vec2 vUv; uniform vec3 uCol; uniform float uInt, uR, uW, uTime;
+        ${BEAM_NOISE_GLSL}
+        void main(){ vec2 p = (vUv - .5) * 2.; float d = length(p); if (d > 1.) discard;
+          float v;
+          if (uR > 0.) {
+            float a = atan(p.y, p.x);
+            float j = .55 + .9 * vnoise(vec3(cos(a) * 3., sin(a) * 3., uTime * 6. + uR * 9.));
+            v = exp(-pow((d - uR) / uW, 2.)) * (1. - uR) * j;
+          } else {
+            float sw = fbm(vec3(p * 2.8, uTime * 3.));
+            float vein = pow(ridge(vec3(p * 5.2, uTime * 9.)), 6.);
+            v = pow(1. - d, 2.2) * (.7 + .9 * sw) + pow(1. - d, 1.6) * vein * .9;
+          }
+          gl_FragColor = vec4(uCol * uInt * v, 1.); }`,
+      side: lt.DoubleSide, ...additive,
+    });
+    const hitDisc = add(new lt.Mesh(quad, discMat(cfg.discColor)), 19);
+    const rings = [0, 1].map(() => add(new lt.Mesh(quad, discMat(cfg.ringColor)), 19));
+    const ignRing = add(new lt.Mesh(quad, discMat(cfg.ringColor)), 19);
+
+    // ---------------- sét ribbon ----------------
+    const rib = LIB.makeRibbons(4096, camPos);
+    const bolts = add(new lt.Mesh(rib.geo, new lt.ShaderMaterial({
+      uniforms: { uTime: U.uTime, uCol: { value: V3(cfg.boltColor) }, uHot: { value: V3(cfg.boltHot) }, uHalo: { value: V3(cfg.haloColor) },
+        uFringe: { value: V3(cfg.fringeColor) }, uGain: { value: cfg.boltGain } },
+      vertexShader: "attribute float aSide, aInt, aCore, aSeed; varying float vS, vI, vC, vK; varying vec3 vW; void main(){ vS = aSide; vI = aInt; vC = aCore; vK = aSeed; vW = position; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.); }",
+      fragmentShader: `varying float vS, vI, vC, vK; varying vec3 vW; uniform vec3 uCol, uHot, uHalo, uFringe; uniform float uGain, uTime;
+        void main(){
+          float s = abs(vS), c = max(vC, .02);
+          float core = exp(-s * s / (c * c));
+          float mid  = exp(-s * s / (c * c * 7.));
+          float halo = pow(max(1. - s, 0.), 3.);
+          float sh = .78 + .22 * sin(dot(vW, vec3(1.7, 2.3, 1.9)) - uTime * 80. + vK * 6.283);
+          vec3 col = uHot * core * 1.35 + mix(uCol, uHot, .25) * mid * 1.15 + uHalo * halo * .65 + uFringe * halo * halo * .25 * (1. - core);
+          gl_FragColor = vec4(col * vI * sh * uGain, 1.); }`,
+      side: lt.DoubleSide, ...additive,
+    })), 23);
+
+    // ---- bộ đệm dựng sét ----
+    const AX = [0, 1].map(() => new Float32Array(65 * 3));                   // 2 nhát trục (6 cấp)
+    const FB = new Float32Array(33 * 3), RB = new Float32Array(49 * 3);      // cung sét (5 cấp)
+    const TB = [0, 1, 2].map(() => new Float32Array(17 * 3));                // nhánh theo cấp (4 cấp)
+    const HX = new Float32Array(121 * 3);                                    // sợi xoắn ốc
+    const MAX_ARC = 24;
+    const arcClip = new Float32Array(MAX_ARC).fill(1), arcTouch = new Uint8Array(MAX_ARC), arcN = new Float32Array(MAX_ARC * 3);
+    let rayStamp = -1;
+
+    // cây sét: 1 nhánh fractal + tối đa 2 cấp nhánh con
+    function tree(ox, oy, oz, dx, dy, dz, len, depth, halfW, I, sd) {
+      const out = TB[depth];
+      const n = LIB.frac(out, ox, oy, oz, ox + dx * len, oy + dy * len, oz + dz * len, 4, .27, seedC + sd * 53, seedF + sd * 57, 1);
+      rib.poly(out, n, halfW, I, .12, (sd * .6180339) % 1, .1, 0);
+      if (depth >= 2) return;
+      LIB.seedRng(seedF + sd * 71 + depth * 13);
+      const nb = depth === 0 ? 3 : 2;
+      for (let b = 0; b < nb; b++) {
+        if (rand() > .7) continue;
+        const k = (3 + ((rand() * 9) | 0)) * 3;
+        const a = rr(.35, .95) * (rand() < .5 ? -1 : 1), ca = Math.cos(a), sa = Math.sin(a);
+        const rx = rand() - .5, ry = rand() - .5, rz = rand() - .5;
+        let px = dy * rz - dz * ry, py = dz * rx - dx * rz, pz = dx * ry - dy * rx;
+        const pl = Math.hypot(px, py, pz) || 1; px /= pl; py /= pl; pz /= pl;
+        tree(out[k], out[k + 1], out[k + 2], dx * ca + px * sa, dy * ca + py * sa, dz * ca + pz * sa,
+          len * rr(.35, .55), depth + 1, halfW * .62, I * .72, sd * 3 + b + 1);
+      }
+    }
+    // sét bò sát mặt đất
+    function crawl(gx, gy, gz, nx, ny, nz, len, halfW, I, sd) {
+      const out = TB[0];
+      LIB.seedRng(seedF + sd * 113 + 7);
+      const rx = rand() - .5, ry = rand() - .5, rz = rand() - .5;
+      let tx = ny * rz - nz * ry, ty = nz * rx - nx * rz, tz = nx * ry - ny * rx;
+      const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
+      const n = LIB.frac(out, gx, gy, gz, gx + tx * len, gy + ty * len, gz + tz * len, 4, .3, seedC + sd * 59, seedF + sd * 61, 1);
+      for (let j = 0; j < n; j++) {
+        const k = j * 3, dn = (out[k] - gx) * nx + (out[k + 1] - gy) * ny + (out[k + 2] - gz) * nz, lift = .09 - dn;
+        out[k] += nx * lift; out[k + 1] += ny * lift; out[k + 2] += nz * lift;
+      }
+      rib.poly(out, n, halfW, I, .13, (sd * .7548777) % 1, .12, 0);
+    }
+    // nhát sét toả ra từ 1 điểm trong hình nón quanh trục
+    function coneBolt(ox, oy, oz, dir, cosMin, cosMax, len, depth, halfW, I, sd) {
+      const c = rr(cosMin, cosMax), a = rand() * 6.2832, sn = Math.sqrt(Math.max(0, 1 - c * c)), ca = Math.cos(a) * sn, sa = Math.sin(a) * sn;
+      tree(ox, oy, oz, dir.x * c + axisR.x * ca + axisU.x * sa, dir.y * c + axisR.y * ca + axisU.y * sa, dir.z * c + axisR.z * ca + axisU.z * sa,
+        len, depth, halfW, I, sd);
+    }
+    // sợi xoắn ốc LOE RA theo nón (bán kính tăng theo khoảng cách)
+    function helix(mouth, dir, Lh, idx, total) {
+      LIB.seedRng(seedC + idx * 977);
+      const phase = rand() * 6.283 + idx * 6.283 / total, pitch = rr(.10, .24) * (idx % 2 ? -1 : 1), spin = rr(4, 9) * (idx % 2 ? -1 : 1), seedPh = rand() * 6;
+      LIB.seedRng(seedF + idx * 131);
+      const n = Math.min(Math.max(Math.floor(Lh / .8), 8), 120) + 1;
+      let d1 = 0, d2 = 0;
+      for (let j = 0; j < n; j++) {
+        const s = j / (n - 1) * Lh;
+        const rd = (width * .5 + s * slope * .5) * Math.min(1, s / 2.5) * (.8 + .2 * Math.sin(s * .6 + seedPh));
+        const ang = phase + s * pitch + clock * spin;
+        const jit = .35 * (.4 + rd * .25);
+        d1 = d1 * .55 + (rand() - .5) * jit; d2 = d2 * .55 + (rand() - .5) * jit;
+        if (rand() < .05) { d1 *= 2.4; d2 *= 2.4; }
+        const ox = Math.cos(ang) * rd + d1, oy = Math.sin(ang) * rd + d2, k = j * 3;
+        HX[k]     = mouth.x + dir.x * s + axisR.x * ox + axisU.x * oy;
+        HX[k + 1] = mouth.y + dir.y * s + axisR.y * ox + axisU.y * oy;
+        HX[k + 2] = mouth.z + dir.z * s + axisR.z * ox + axisU.z * oy;
+      }
+      rib.poly(HX, n, .42, .85, .1, (idx * .41) % 1, .6, 0);
+    }
+    // các cung sét toả khắp thể tích nón; cung chạm đất bị cắt tại đất và bò sát mặt đất
+    function arcs(mouth, dir, Lh) {
+      const nArc = Math.min(MAX_ARC, Math.max(8, cfg.arcs + Math.floor(Lh / 10)));
+      const refresh = rayStamp !== seedC;
+      rayStamp = seedC;
+      const phys = game.physics;
+      for (let i = 0; i < nArc; i++) {
+        LIB.seedRng(seedC + i * 389 + 17);
+        const a = rand() * 6.2832, f = rr(.2, 1) * cfg.fill, t = Lh * rr(.4, 1);
+        const rad = (width + t * slope) * f, ca = Math.cos(a), sa = Math.sin(a);
+        let ex = mouth.x + dir.x * t + (axisR.x * ca + axisU.x * sa) * rad;
+        let ey = mouth.y + dir.y * t + (axisR.y * ca + axisU.y * sa) * rad;
+        let ez = mouth.z + dir.z * t + (axisR.z * ca + axisU.z * sa) * rad;
+        if (refresh) {                                                      // raycast chỉ chạy khi đổi khung chính
+          arcClip[i] = 1; arcTouch[i] = 0;
+          rayDir.set(ex - mouth.x, ey - mouth.y, ez - mouth.z);
+          const len = rayDir.length();
+          if (phys && phys.raycast && len > .5) {
+            rayDir.multiplyScalar(1 / len);
+            const h = phys.raycast(mouth, rayDir, len);
+            if (h && h.dist < len) {
+              arcClip[i] = Math.max(.12, (h.dist - .1) / len); arcTouch[i] = 1;
+              const hn = h.normal && h.normal.isVector3 ? h.normal : Yup;
+              arcN[i * 3] = hn.x; arcN[i * 3 + 1] = hn.y; arcN[i * 3 + 2] = hn.z;
+            }
+          }
+        }
+        const c = arcClip[i];
+        ex = mouth.x + (ex - mouth.x) * c; ey = mouth.y + (ey - mouth.y) * c; ez = mouth.z + (ez - mouth.z) * c;
+        const n = LIB.frac(FB, mouth.x, mouth.y, mouth.z, ex, ey, ez, 5, .2, seedC + i * 131, seedF + i * 137, 3);
+        rib.poly(FB, n, .34, .95, .12, (i * .37) % 1, .35, 0);
+        // nhánh tạt ra từ thân cung
+        tmp2.set(ex - mouth.x, ey - mouth.y, ez - mouth.z).normalize();
+        basis(tmp2);
+        LIB.seedRng(seedF + i * 83 + 11);
+        for (let f2 = 0; f2 < 2; f2++) {
+          const k = (6 + ((rand() * 20) | 0)) * 3;
+          coneBolt(FB[k], FB[k + 1], FB[k + 2], tmp2, .15, .9, rr(2, 7), 1, .26, .8, 1000 + i * 5 + f2);
+        }
+        if (arcTouch[i]) {                                                  // chạm đất: bò sát mặt đất
+          if (i < 8) crawl(ex + arcN[i * 3] * .1, ey + arcN[i * 3 + 1] * .1, ez + arcN[i * 3 + 2] * .1,
+            arcN[i * 3], arcN[i * 3 + 1], arcN[i * 3 + 2], rr(1.5, 4.5), .26, .9, 1200 + i);
+        } else {                                                            // cung kết thúc giữa không trung: xoè đầu cung
+          LIB.seedRng(seedF + i * 91 + 5);
+          coneBolt(ex, ey, ez, tmp2, -.2, .7, rr(1, 3), 1, .24, .8, 1400 + i);
+        }
+      }
+    }
+
+    function buildStorm(mouth, dir, Lh, hitting, ig) {
+      rib.begin();
+      basis(dir);
+      // 2 nhát sét trục chính: dày, trắng-vàng, nối thẳng miệng -> điểm chạm
+      tmp.copy(mouth).addScaledVector(dir, Lh);
+      for (let k = 0; k < 2; k++) {
+        const n = LIB.frac(AX[k], mouth.x, mouth.y, mouth.z, tmp.x, tmp.y, tmp.z, 6, k ? .1 : .075, seedC + k * 211, seedF + k * 223, 3);
+        rib.poly(AX[k], n, k ? .55 : .8, k ? 1.15 : 1.5, .11, k * .37 + .1, .45, 0);
+      }
+      for (let k = 0; k < cfg.helix; k++) helix(mouth, dir, Lh, k, cfg.helix);
+      arcs(mouth, dir, Lh);
+      basis(dir);
+      // sét phụt quanh miệng
+      for (let k = 0; k < 5; k++) { LIB.seedRng(seedF + k * 47 + 900); coneBolt(mouth.x, mouth.y, mouth.z, dir, .05, .85, rr(2, 6.5), 0, .3, 1.5, 200 + k); }
+      // châm ngòi: sét nan hoa, tắt rất nhanh
+      if (ig > .02) {
+        for (let k = 0; k < 14; k++) { LIB.seedRng(seedF + k * 59 + 1300); coneBolt(mouth.x, mouth.y, mouth.z, dir, -.3, .8, rr(8, 26) * (.5 + .5 * ig), 1, .55, 2.2 * ig, 300 + k); }
+      }
+      if (!hitting) {                                                       // đầu nón giữa không trung: xoè chùm sét
+        tmp3.copy(mouth).addScaledVector(dir, Lh);
+        const ex = tmp3.x, ey = tmp3.y, ez = tmp3.z;
+        for (let k = 0; k < 4; k++) { LIB.seedRng(seedF + k * 53 + 2500); coneBolt(ex, ey, ez, dir, -.3, .6, rr(3, 9), 1, .4, 1.1, 600 + k); }
+      }
+      rib.end();
+    }
+
+    function billboard(mesh, pos, size) { mesh.position.copy(pos); mesh.quaternion.copy(game.camera.quaternion); mesh.scale.setScalar(size); }
+    function lookDir(mesh, from, dir) { mesh.position.copy(from); mesh.quaternion.setFromUnitVectors(Z, dir); }
+
+    function hide() {
+      if (lanId != null) game.lan.beam(lanId, null);
+      firing = false; fireT = -1; rayStamp = -1;
+      for (const m of [cone, flareMouth, flareHit, hitDisc, bolts, ignRing, ...rings]) m.visible = false;
+      rib.clear();
+    }
+    hide();
+
+    // ---- nạp (Gigan không dùng, giữ cho đủ API): quầng sáng + sét nhảy quanh miệng ----
+    function charge(mouth, aim, p, dt) {
+      sync([true, "giga", "charge", mouth.toArray(), aim.toArray(), p]);
+      advance(dt);
+      firing = false; fireT = -1;
+      for (const m of [cone, flareHit, hitDisc, ignRing, ...rings]) m.visible = false;
+      flareMouth.visible = bolts.visible = true;
+      flareMouth.material.uniforms.uInt.value = (.5 + 1.5 * p) * flick;
+      billboard(flareMouth, mouth, 1.5 + 4 * p);
+      rib.begin();
+      basis(aim);
+      const nA = 2 + Math.floor(p * 8);
+      for (let k = 0; k < nA; k++) { LIB.seedRng(seedF + k * 977 + 30); coneBolt(mouth.x, mouth.y, mouth.z, aim, -.5, .9, (1 + 3 * p) * rr(.7, 1.3), 1, .12 + .08 * p, (.5 + .9 * p) * rr(.6, 1.2), 700 + k); }
+      rib.end();
+    }
+
+    // ---- bắn: dir đã khoá, length theo raycast, hit = {point, normal, dist} hoặc null; opts = { slope, width } ----
+    // (trên máy replica LAN hit chỉ có normal, không có point -> suy ra từ mouth + dir * length)
+    function fire(mouth, dir, length, hit, dt, opts) {
+      sync([true, "giga", "fire", mouth.toArray(), dir.toArray(), length, hit?.normal?.toArray()]);
+      slope = opts?.slope ?? cfg.slope; width = opts?.width ?? cfg.width;
+      const starting = !firing;
+      advance(dt);
+      impactClock += dt;
+      if (starting) {
+        fireT = 0; scorchT = 0;
+      } else fireT += dt;
+      firing = true;
+      const Lh = Math.max(.1, length), pulse = 1 + .1 * Math.sin(clock * 115);
+      U.uLen.value = Lh;
+      U.uEnd.value = hit ? 0 : 1;
+      const hitting = !!hit;
+      if (hitting) {
+        if (hit.point) endP.copy(hit.point); else endP.copy(mouth).addScaledVector(dir, Lh);
+        endN.copy(hit.normal && hit.normal.isVector3 ? hit.normal : Yup);
+        if (endN.lengthSq() < 1e-6) endN.copy(Yup); else endN.normalize();
+      }
+      const ig = 0;      // đã tắt hiệu ứng châm ngòi lúc bắt đầu bắn (chớp đèn, flare to, sóng xung kích, sét nan hoa). Muốn bật lại: fireT >= 0 && fireT < .45 ? Math.exp(-fireT * 8) : 0
+      // mây nón
+      cone.visible = cfg.coneIntensity > 0;
+      cone.position.copy(mouth).addScaledVector(dir, Lh / 2);
+      cone.quaternion.setFromUnitVectors(Yup, dir);
+      cone.scale.set(1, Lh, 1);
+      const cu = cone.material.uniforms;
+      cu.uW0.value = width; cu.uSlope.value = slope;
+      cu.uInt.value = cfg.coneIntensity * (1 + .9 * ig);
+      // flare ở miệng
+      flareMouth.visible = true;
+      flareMouth.material.uniforms.uInt.value = (1.1 + .3 * Math.sin(clock * 60) + 2.4 * ig) * flick;
+      billboard(flareMouth, mouth, 6 * pulse * (1 + 1.3 * ig));
+      // sóng xung kích lúc châm ngòi
+      ignRing.visible = ig > .01;
+      if (ignRing.visible) {
+        const u = Math.min(1, fireT / .45);
+        lookDir(ignRing, mouth, dir); ignRing.scale.setScalar(44);
+        ignRing.material.uniforms.uR.value = Math.max(.03, u); ignRing.material.uniforms.uW.value = .05 + .07 * u;
+        ignRing.material.uniforms.uInt.value = 3.2 * (1 - u);
+      }
+      // (đã bỏ hiệu ứng chỗ chạm: flare, đĩa, sóng, vết cháy)
+      flareHit.visible = hitDisc.visible = rings[0].visible = rings[1].visible = false;
+      // sét
+      bolts.visible = true;
+      buildStorm(mouth, dir, Lh, hitting, ig);
+      if (newTick && Math.random() < .35) {                                  // nháy đèn môi trường theo nhát sét
+        const s = Lh * Math.random() * Math.min(1, 40 / Lh);
+        strobe(mouth.x + dir.x * s, mouth.y + dir.y * s, mouth.z + dir.z * s, 380 + 320 * Math.random(), 55);
+      }
+    }
+
+    // ---- quạt sét từ miệng xuống đất (Gigan không dùng, giữ cho đủ API) ----
+    function fan(mouth, arcList, dt) {
+      sync([true, "giga", "fan", mouth.toArray(), arcList.map(arc => arc.end.toArray())]);
+      advance(dt);
+      bolts.visible = true;
+      firing = true;
+      rib.begin();
+      let idx = 0;
+      for (const arc of arcList) {
+        const e = arc.end;
+        if (mouth.distanceToSquared(e) < .04) continue;
+        idx++;
+        const n = LIB.frac(FB, mouth.x, mouth.y, mouth.z, e.x, e.y, e.z, 5, .2, seedC + idx * 131, seedF + idx * 137, 3);
+        rib.poly(FB, n, .6, 1.6, .1, (idx * .37) % 1, .4, 0);
+        const n2 = LIB.frac(RB, mouth.x, mouth.y, mouth.z, e.x, e.y, e.z, 5, .26, seedC + idx * 139 + 7, seedF + idx * 149, 2);
+        rib.poly(RB, n2, .4, 1.05, .12, (idx * .53) % 1, .4, 0);
       }
       rib.end();
     }

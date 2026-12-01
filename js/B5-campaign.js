@@ -1,5 +1,23 @@
 // LAN_CAMPAIGN_FULL
 // LAN_CAMPAIGN_STAGE_ONE
+  const ashfallCampaignLines = {
+    deploy: "Don't just stand there, Private! Slam [1] to deploy a sentry gun!",
+    ankylo: "Contact! Mecha ankylos inbound! Watch out for those dorsal turrets!",
+    giga: "Are you seeing this?! Two massive fire-breathing Gigas! Break out of that pincer before they roast you!",
+    purple: "Wait... what is that roar?! Oh hell—a massive purple Mecha-Giga! That thing's twice the size of the others!",
+    mixed: "All of them at once?! How did we get here, huh?",
+    spino: "This is it, Private—the alpha of them all! Bring down that Spinosaurus and we go home!",
+    firstCall: "Did that roar just summon TWO purple Gigas?! Focus the Spino before they overwhelm you!",
+    halfCall: "It's below half health and calling for backup! Two Gigas just spawned on the West and East flanks—watch your sides, Private!",
+    repeatCall: "What?! That wasn't in our intel! Ignore the Gigas—focus on the Apex Spinosaurus!",
+    repeatAgain: "What the—?! It can do that again?!",
+    extract: "Target neutralized! Outstanding work, Private. Head back to the rig and press [2] to extract!",
+  };
+  function campaignRadioText(key) {
+    const line = Object.hasOwn(ashfallCampaignLines, key) && ashfallCampaignLines[key];
+    return line || null;
+  }
+
   function createArenaCampaign(game, finish, failTransport, coOp) {
     const { defense, spino, gigas = [], level, player, hud } = game;
     const { raptors, transport } = defense;
@@ -27,41 +45,28 @@
       ],
       [
         [...ring.map(side => ankylo(side, 4, 1230, 2, 345)), ...pack(flanks, 2, true)],
-        [ankylo("west", 6, 1500, 2, 500), ankylo("east", 6, 1500, 2, 500),
-          ankylo("south", 8, 5500, 3, 550, true), ...pack(flanks, 2, true)],
+        [ankylo("west", 5, 1500, 2, 500), ankylo("east", 6, 1500, 2, 500),
+          ankylo("south", 7, 12000, 4, 550, true), ...pack(flanks, 2, true)],
       ],
       [
-        [giga("west"), giga("east"), ankylo("south", 4, 1230, 2, 345), ankylo("south", 4, 1230, 2, 345)],
-        [giga("north", 33000, "purple", true), giga("south", 33000, "yellow", true)],
+        [giga("west", 15000), giga("east", 15000), ankylo("south", 4, 1230, 2, 345), ankylo("south", 4, 1230, 2, 345)],
+        [giga("north", 36000, "purple", true), giga("south", 36000, "yellow", true)],
       ],
       [
         [
-          giga("south"), giga("south", 22000, "purple"), giga("south", 22000, "yellow"),
-          ankylo("north", 4, 1230, 2, 345), ankylo("north", 8, 2000, 3, 550),
+          giga("south", 15000), giga("south", 15000, "purple"), giga("south", 15000, "yellow"),
+          ankylo("north", 4, 1230, 2, 345), ankylo("north", 7, 2000, 3, 550),
           raptor("north", 180, 1, true), raptor("north", 180, 1, true), raptor("north", 3600, 3, true),
-          giga("west", 30000, "purple", true), giga("east", 30000, "yellow", true),
+          giga("west", 21000, "purple", true), giga("east", 21000, "yellow", true),
         ],
-        [{ kind: "spino", side: "east", hp: 70000 }],
+        [{ kind: "spino", side: "east", hp: 81000 }],
       ],
     ];
-    const lines = {
-      deploy: "Don't just stand there, Private! Slam [1] to deploy a sentry gun!",
-      ankylo: "Contact! Mecha ankylos inbound! Watch out for those dorsal turrets!",
-      giga: "Are you seeing this?! Two massive fire-breathing Gigas! Break out of that pincer before they roast you!",
-      purple: "What is that roar?! Oh hell—two giant Mecha-Gigas, one purple and one yellow lightning! They're twice the size of the others!",
-      mixed: "All of them at once?! How did we get here, huh?",
-      spino: "This is it, Private—the alpha of them all! Bring down that Spinosaurus and we go home!",
-      firstCall: "Did that roar just summon a purple AND a yellow Giga?! Focus the Spino before they overwhelm you!",
-      halfCall: "It's below half health and calling for backup! Two Gigas just spawned on the West and East flanks—watch your sides, Private!",
-      repeatCall: "What?! That wasn't in our intel! Ignore the Gigas—focus on the Apex Spinosaurus!",
-      repeatAgain: "What the—?! It can do that again?!",
-      extract: "Target neutralized! Outstanding work, Private. Head back to the rig and press [2] to extract!",
-    };
     function radio(key) {
       const clip = key === "purple" ? gigaDuoVoice : handlerAudio[key];
-      coOp?.radio(lines[key], (clip?.seconds ?? 4.5) + .25, clip ? key : null);
-      if (key === "firstCall") hud.radio(lines[key], 5);
-      else hud.radio(lines[key], (clip?.seconds ?? 4.5) + .25, clip ? key : null);
+      const seconds = (clip?.seconds ?? 4.5) + .25;
+      coOp?.radio(ashfallCampaignLines[key][1], seconds, clip ? key : null, key);
+      hud.radio(campaignRadioText(key), seconds, clip ? key : null);
     }
     function queueReinforcements(specs, line) {
       // SPINO_BOUND_GIGAS_V1: only the pair summoned at half health.
@@ -94,11 +99,33 @@
         .finally(() => { normalSlotPending = false; });
     }
     const coloredPair = () => [
-      { ...giga("north", 5500, "purple"), reinforcement: "minion" },
-      { ...giga("south", 5500, "yellow"), reinforcement: "minion" },
+      { ...giga("north", 4200, "purple"), reinforcement: "minion" },
+      { ...giga("south", 3600, "yellow"), reinforcement: "minion" },
     ];
+    const isSmallReinforcement = spec => spec.reinforcement === "minion" || spec.reinforcement === "normal";
+    function endSpinoReinforcements() {
+      for (let index = pending.length - 1; index >= 0; index--) {
+        const spec = pending[index];
+        if (spec.spinoBound || isSmallReinforcement(spec)) pending.splice(index, 1);
+      }
+      for (const unit of spinoBoundGigas) unit.endWithSpino();
+      spinoBoundGigas.clear();
+    }
     let stage, wave, countdown, extract, active, boss, summoned, entryElapsed, deployAnnounced, ankyloAnnounced;
     let purpleSummons;
+    function requestNextMiniWave() {
+      if (!summoned || !spino?.alive || spino.health <= 0 || minionSlots.some(unit => unit.alive) ||
+          pending.some(spec => spec.reinforcement === "minion")) return;
+      spino.summonReinforcements(() => {
+        const specs = coloredPair();
+        if (++purpleSummons >= 3) {
+          for (const side of ["west", "east"]) {
+            specs.push({ ...giga(side, 5100, "normal"), reinforcement: "normal" });
+          }
+        }
+        queueReinforcements(specs, purpleSummons === 2 ? "repeatCall" : "repeatAgain");
+      });
+    }
     function reset() {
       purpleSummons = 0;
       duo.length = 0;
@@ -181,11 +208,16 @@
             { ...giga("west", 7000, "purple", true), reinforcement: "giant" },
             { ...giga("east", 7000, "yellow", true), reinforcement: "giant" },
           ], "halfCall");
+        }, {
+          canDie: () => !pending.some(isSmallReinforcement) &&
+            !gigas.some(unit => unit.alive && !spinoBoundGigas.has(unit)),
+          onDeath: endSpinoReinforcements,
         });
       }
       return true;
     }
     game.events.on("enemy:killed", ({ enemy, turretPos }) => {
+      if (enemy.type === "giganotosaurus") requestNextMiniWave();
       const spec = ankyloAlive.get(enemy);
       if (!spec) return;
       ankyloAlive.delete(enemy);
@@ -227,7 +259,7 @@
       hud.setObjective(objective());
       if (stage === 2) radio(wave === 0 ? "giga" : "purple");
       if (stage === 3) radio(wave === 0 ? "mixed" : "spino");
-      hud.message("Stage " + (stage + 1) + " / 4 · Wave " + (wave + 1) + " / " + stages[stage].length, 2.5);
+      hud.message("Stage " + (stage + 1) + " / 4 · Wave " + (wave + 1) + " / " + stages[stage].length, 2.5, "wave");
     }
     function update(dt) {
       hud.setTransportHealth(stage === 0 ? transport.health : null);
@@ -273,29 +305,12 @@
       }
       for (const unit of units) {
         if (!(coOp ? coOp.alive() : player.alive)) break;
-        if (unit.started) unit.update(dt);
+        if (unit !== spino && unit.started) unit.update(dt);
       }
       if (!(coOp ? coOp.alive() : player.alive)) return false;
       if (stage === 0 && transport.health <= 0) { failTransport(); return false; }
-      if (summoned && spino?.alive && !minionSlots.some(unit => unit.alive) &&
-          !pending.some(spec => spec.reinforcement === "minion")) {
-        spino.summonReinforcements(() => {
-          const specs = coloredPair();
-          if (++purpleSummons >= 3) {
-            for (const side of ["west", "east"]) {
-              specs.push({ ...giga(side, 3500, "normal"), reinforcement: "normal" });
-            }
-          }
-          queueReinforcements(specs, purpleSummons === 2 ? "repeatCall" : "repeatAgain");
-        });
-      }
-      if (spino?.started && spino.done) {
-        for (let index = pending.length-1; index >= 0; index--) {
-          if (pending[index].spinoBound) pending.splice(index,1);
-        }
-        for (const unit of spinoBoundGigas) if (unit.alive) unit.endWithSpino();
-        spinoBoundGigas.clear();
-      }
+      if (spino?.started) spino.update(dt);
+      if (!(coOp ? coOp.alive() : player.alive)) return false;
       if (stage === 2 && wave === 1) {
         const showDuo = duo[0] && duo[1] && duo.every(unit => !unit.invulnerable);
         const visible = showDuo && duo.some(unit => unit.alive);
@@ -318,7 +333,7 @@
         coOp?.readyToExtract();
         game.events.emit("arena:music", { track: "ambient" });
         transport.setReady(true);
-        hud.setObjective("Board the transport. Press to extract.");
+        hud.setObjective("Board the transport. Press [2] to extract.");
         radio("extract");
         return true;
       }

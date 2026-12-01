@@ -1,6 +1,8 @@
 // The browser host simulates all four campaign stages. The HTTP process only relays packets.
   function setupArenaLan(game) {
-    const { player, input, weapon, hud, level, defense } = game;
+    const { player, input, hud, level, defense } = game;
+    let selectedCharacter = game.character ?? ashfallCharacters.raven;
+    let weapon;
     const { raptors, transport } = defense;
     const bosses = () => [...game.gigas, game.spino];
     const beamFrames = new Map(), replicaBeams = new Map();
@@ -17,10 +19,6 @@
       frameWoodAllies = [];
     }
     const sentries = createArenaSentries(game);
-    const difficulty = { easy: { sentryLimit: 8, enemyHealth: .55 },
-      medium: { sentryLimit: 6, enemyHealth: .8 }, hard: { sentryLimit: 4, enemyHealth: 1 } };
-    const maxHealth = game.character?.woodenHands ? 115 : 100;
-    player.maxHealth = player.health = maxHealth;
     const hostRevive = createCoopStageRevive(), guestRevive = createCoopStageRevive();
     let guestReviveId = 0, guestAppliedRevive = 0, guestReviveSeconds = null;
     const peerMaxHealth = () => remote.triplet ? 115 : 100;
@@ -44,7 +42,7 @@
       reason = "Transport destroyed";
     }, {
       alive: () => player.alive || remote.alive,
-      radio: (line, seconds, clip) => send({ type: "radio", line, seconds, clip }),
+      radio: (line, seconds, clip, radioKey) => send({ type: "radio", line, seconds, clip, radioKey }),
       stageStarted(stage) {
         if (stage === stageStarted) return;
         hostRevive.reset();
@@ -100,6 +98,7 @@
         this.alive = this.health > 0;
         this.hurtAt = performance.now();
         this.hit++;
+        if (!this.alive) game.audio?.play?.("death", { gain: 1, jitter: 0 });
       },
     };
     const avatar = new lt.Group(), indicator = new lt.Group();
@@ -118,8 +117,7 @@
     game.scene.add(avatar);
     // RAVEN_COOP_AVATAR
     const avatars = new Map(), pendingAvatars = new Set();
-    const localTriplet = game.character?.woodenHands === true;
-    const localWeapon = game.character?.weapon ?? ashfallAK47Gold;
+    const localTriplet = () => game.character?.woodenHands === true;
     const peerWeapon = () => remote.triplet ? ashfallAK47Gold
       : remote.characterKnown ? ashfallM416 : ashfallAK47Gold;
     let reloadTime = -1, localShotId = 0;
@@ -144,6 +142,94 @@
     });
 
     const session = { state: "title", update, start() {} };
+    let menuOpen = false, hostPaused = false, peerJoined = null;
+    const menu = pM(game, {
+      resume: closeMenu,
+      "leave-room": () => confirmLeave(),
+      "play-solo": () => confirmLeave(true),
+      "back-to-coop": () => confirmLeave(false, true),
+    });
+    menu.applySettings();
+
+    function syncPause() {
+      const state = hostPaused ? "paused" : "playing";
+      const running = phase === "entry" || phase === "active";
+      if (running && session.state !== state) {
+        session.state = state;
+        game.events.emit("game:state", { state });
+      }
+      player.enabled = running && !menuOpen && !hostPaused && player.alive;
+      input.setGameplay?.(player.enabled);
+      if (!player.enabled) input.exitLock?.();
+    }
+    function menuStatus() {
+      menu.setLookMode(hostPaused ? (role === "host" ? "Match paused for both players." : "Paused by host.") :
+        phase === "entry" || phase === "active" ? "Match is still running." : "");
+    }
+    function openMenu() {
+      menuOpen = true;
+      if (role === "host" && (phase === "entry" || phase === "active")) hostPaused = true;
+      syncPause();
+      menuStatus();
+      menu.show("paused");
+    }
+    function closeMenu() {
+      menuOpen = false;
+      if (role === "host") hostPaused = false;
+      menu.show("none");
+      syncPause();
+      if (player.enabled) input.requestLock?.();
+    }
+    let leaving = false;
+    async function confirmLeave(playSolo = false, afterVictory = false) {
+      if (leaving || !credentials) return;
+      const message = playSolo
+        ? role === "host"
+          ? L("Đóng phòng cho cả hai và chuyển sang chơi đơn?", "Close the room for both players and switch to Solo?")
+          : L("Rời phòng và chuyển sang chơi đơn?", "Leave the room and switch to Solo?")
+        : role === "host"
+          ? L("Rời và đóng phòng cho cả hai?", "Leave and close the room for both players?")
+          : L("Rời phòng này?", "Leave this room?");
+      if (!afterVictory && !window.confirm(message)) return;
+      const epoch = generation;
+      const resultStatus = afterVictory ? menu.root.querySelector('[data-f="result-status"]') : null;
+      leaving = true;
+      if (resultStatus) {
+        resultStatus.hidden = false;
+        resultStatus.textContent = "Returning to the co-op lobby…";
+      }
+      const finishLeave = () => {
+        if (epoch === generation) leave();
+        if (playSolo && !credentials) navigateAshfallMode("0", game.character);
+      };
+      try {
+        await api("leave", { ...credentials, intent: "leave-button" });
+        finishLeave();
+      } catch (error) {
+        if (error.status === 403 || error.status === 404 || error.status === 410) {
+          finishLeave();
+          return;
+        }
+        if (epoch !== generation) return;
+        if (resultStatus) resultStatus.textContent = "Could not return to the lobby. Try again.";
+        else if (menuOpen) menu.setLookMode("Could not leave the room. Try again.");
+        else status.textContent = "Could not leave the room. Try again.";
+      } finally {
+        leaving = false;
+      }
+    }
+    window.addEventListener("keydown", event => {
+      if (!connected || phase === "victory" || event.repeat) return;
+      if (event.code === "Tab" && !event.shiftKey && !menuOpen) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        openMenu();
+      } else if (event.code === "Escape" && menuOpen && !menu.panelOpen) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        closeMenu();
+      }
+    }, true);
     let role, credentials, generation = 0, outbound = [], poseOut = null, worldQueue = [], connected = false, lanPing = 0;
     let lastPoll = 0, retrySince = null, peerActive = true;
     let synced = false, nextSend = 0, nextShotBudgetAt = 0, shotBudget = 3;
@@ -154,38 +240,44 @@
     const ui = document.createElement("section");
     ui.className = "arena-lan";
     ui.innerHTML = `
-      <style>
-        .arena-lan{position:absolute;inset:0;z-index:15;font:15px/1.45 system-ui,sans-serif;color:#f4e8dc;pointer-events:none}
-        .arena-lan [hidden]{display:none!important}
-        .arena-lan-panel{position:absolute;left:clamp(14px,7vw,110px);top:50%;transform:translateY(-50%);width:min(430px,calc(100% - 28px));background:#1e1512ef;border:1px solid #b5916d;padding:24px;pointer-events:auto}
-        .arena-lan h1{margin:0 0 12px;font-size:clamp(23px,6vw,38px)}
-        .arena-lan button,.arena-lan input{background:#352923;color:#fff4df;border:1px solid #a6845f;padding:8px 12px;font:inherit;border-radius:3px}
-        .arena-lan button{cursor:pointer;margin:0 6px 0 0}.arena-lan button:disabled{opacity:.55}
-        .arena-lan button:focus-visible,.arena-lan input:focus-visible{outline:2px solid #ffbc64}
-        .arena-lan input{width:96px}.arena-lan label{display:block;margin-bottom:4px}
-        .arena-lan p{margin:10px 0}.arena-lan-status{color:#ffd19c;min-height:1.5em}
-        .arena-lan-match{position:absolute;right:16px;top:90px;background:#1b1411d9;padding:9px 11px;max-width:44vw;pointer-events:none}
-        .arena-lan-match button{margin-top:6px;pointer-events:auto}.arena-lan-match p{margin:0}
-      </style>
       <div class="arena-lan-panel">
-        <h1>Ashfall · LAN Co-op</h1>
-        <p>Four-stage campaign · Defend the transport and extract together</p>
-        <label for="lan-difficulty">Host difficulty</label>
-        <select id="lan-difficulty"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard" selected>Hard</option></select>
-        <p>Click to aim. [1] Deploy a team sentry. [E] Resupply at an ammo crate.</p>
-        <button data-host>Host</button><button data-join>Join</button>
-        <div data-entry hidden><label for="arena-lan-code">Room code</label>
-          <input id="arena-lan-code" inputmode="numeric" maxlength="6" autocomplete="off">
-          <button data-enter>Join room</button></div>
+        <header class="arena-lan-heading">
+          <h1>${L("Chơi phối hợp", "Co-op Lobby")}</h1>
+          <p>${L("Cùng nhau bảo vệ xe vận tải và rút lui", "Defend the transport and extract together.")}</p>
+        </header>
+        <div class="arena-lan-config">
+          <div>
+            <span class="arena-lan-label">${L("Nhân vật", "Character")}</span>
+            <strong data-selected-character>${selectedCharacter.name}</strong>
+            <button class="arena-lan-link" data-choose-character>${L("Chọn nhân vật", "Choose Character")}</button>
+          </div>
+          <div>
+            <label class="arena-lan-label" for="lan-difficulty">${L("Độ khó (chủ phòng)", "Host difficulty")}</label>
+            <select id="lan-difficulty"><option value="easy">${L("Dễ", "Easy")}</option><option value="medium">${L("Trung bình", "Medium")}</option><option value="hard" selected>${L("Khó", "Hard")}</option></select>
+          </div>
+        </div>
+        <div class="arena-lan-actions">
+          <button class="btn primary" data-host>${L("Tạo phòng", "Host Room")}</button>
+          <button class="btn" data-join>${L("Vào phòng", "Join Room")}</button>
+        </div>
+        <div class="arena-lan-entry" data-entry hidden>
+          <label class="arena-lan-label" for="arena-lan-code">${L("Mã phòng", "Room code")}</label>
+          <input id="arena-lan-code" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="000000">
+          <button class="btn" data-enter>${L("Vào phòng", "Join")}</button>
+        </div>
         <p class="arena-lan-status" data-status role="status"></p>
-        <button data-cancel hidden>Back</button>
+        <footer class="arena-lan-footer">
+          <button class="arena-lan-link" data-play-solo>← ${L("Chơi đơn", "Play Solo")}</button>
+          <button class="arena-lan-link" data-cancel hidden>${L("Quay lại", "Back")}</button>
+        </footer>
       </div>
-      <div class="arena-lan-match" hidden><p data-match></p><button data-leave>Leave room</button></div>`;
+      <div class="arena-lan-match" hidden><p data-match></p></div>`;
     document.getElementById("app").append(ui);
     const node = selector => ui.querySelector(selector);
     const panel = node(".arena-lan-panel"), match = node(".arena-lan-match"), entry = node("[data-entry]");
     const codeInput = node("input"), status = node("[data-status]"), matchText = node("[data-match]");
     const hostButton = node("[data-host]"), joinButton = node("[data-join]"), enter = node("[data-enter]");
+    const chooseCharacter = node("[data-choose-character]"), playSoloButton = node("[data-play-solo]");
     const cancel = node("[data-cancel]"), difficultyInput = node("#lan-difficulty");
     game.lan = {
       players: () => [player, remote],
@@ -202,16 +294,23 @@
         if (frame) beamFrames.set(id, frame);
         else beamFrames.delete(id);
       },
-      sentryShot: (from, to, ice = false) => send({ type: "sentry", from: from.toArray(), to: to.toArray(), ice }),
+      sentryShot: (from, to, ice = false, playSound = true) =>
+        send({ type: "sentry", from: from.toArray(), to: to.toArray(), ice, playSound }),
     };
     player.reset(level.playerStart);
     player.enabled = false;
-    weapon.setVisible?.(false);
+    weapon?.setVisible?.(false);
 
+    const relayBase = "__ASHFALL_RELAY__";
+    if (relayBase) {
+      fetch(relayBase + "/healthz", { signal: AbortSignal.timeout(30000) }).catch(() => {});
+    }
     const api = async (route, data, keepalive = false) => {
-      const response = await fetch("/lan/" + route, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data), signal: AbortSignal.timeout(4500), keepalive,
+      const timeout = relayBase && (route === "host" || route === "join") ? 30000 : 4500;
+      const response = await fetch(relayBase + "/lan/" + route, {
+        // A plain text request avoids a CORS preflight on every poll.
+        method: "POST", headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify(data), signal: AbortSignal.timeout(timeout), keepalive,
       });
       let result;
       try { result = await response.json(); }
@@ -254,12 +353,15 @@
       if (packet.type === "cue" && /step|breath|motion/.test(packet.event) && outbound.length > 20) return;
       if (outbound.length < 64) outbound.push(raw);
     }
-    function leave(message = "", intent = null) {
-      generation++;
+    function leave(message = "", intent = null, keepRoom = false) {
+      if (!keepRoom) generation++;
       retrySince = null;
       peerActive = true;
       if (credentials && intent) api("leave", { ...credentials, intent }, true).catch(() => {});
-      credentials = null;
+      if (!keepRoom) credentials = null;
+      menuOpen = hostPaused = false;
+      peerJoined = null;
+      menu.show("none");
       connected = synced = remote.alive = avatar.visible = false;
       spectatorYaw = null;
       outbound = [];
@@ -270,7 +372,7 @@
       player.enabled = false;
       input.setGameplay?.(false);
       input.exitLock?.();
-      weapon.setVisible?.(false);
+      weapon?.setVisible?.(false);
       hud.show(false);
       for (const unit of [...raptors, ...bosses()]) unit.reset();
       game.enemies.clear();
@@ -288,29 +390,34 @@
       level.resetArenaEntry?.();
       panel.hidden = false;
       match.hidden = entry.hidden = cancel.hidden = true;
-      hostButton.disabled = joinButton.disabled = enter.disabled = false;
+      hostButton.disabled = joinButton.disabled = enter.disabled = keepRoom;
+      chooseCharacter.disabled = keepRoom;
+      playSoloButton.disabled = false;
+      cancel.hidden = !keepRoom;
+      difficultyInput.disabled = keepRoom;
       status.textContent = message;
     }
     const moves = new Set(["Rifle Idle", "Rifle Walk Forward", "Rifle Walk Backward",
       "Rifle Strafe Left", "Rifle Strafe Right", "Rifle Sprint"]);
     function avatarPose() {
       const vx = player.vel?.x || 0, vz = player.vel?.z || 0;
-      const speed = Math.hypot(vx, vz);
+      const speed = player.enabled ? Math.hypot(vx, vz) : 0;
       const ahead = -vx * Math.sin(player.yaw) - vz * Math.cos(player.yaw);
       const right = vx * Math.cos(player.yaw) - vz * Math.sin(player.yaw);
       const move = speed < .22 ? "Rifle Idle" : player.sprinting ? "Rifle Sprint"
         : Math.abs(ahead) >= Math.abs(right) ? (ahead >= 0 ? "Rifle Walk Forward" : "Rifle Walk Backward")
         : right >= 0 ? "Rifle Strafe Right" : "Rifle Strafe Left";
-      return { move, speed, reload: reloadTime < 0 ? -1 : Math.min(2.5, reloadTime * 2.5 / localWeapon.reloadSeconds) };
+      return { move, speed, reload: reloadTime < 0 ? -1 : Math.min(2.5, reloadTime * 2.5 / game.character.weapon.reloadSeconds) };
     }
     const pose = () => ({
       ...avatarPose(),
-      character: localTriplet ? "triple-t" : game.character ? "raven" : null,
+      character: localTriplet() ? "triple-t" : "raven",
       aim: weapon.ads > .45, shot: localShotId,
       reviveAck: guestAppliedRevive,
       position: player.pos.toArray(), eye: player.eye.toArray(), yaw: player.yaw, pitch: player.pitch, grounded: player.onGround,
     });
     function startSession() {
+      player.maxHealth = localTriplet() ? 115 : 100;
       loadAlly(false);
       remote.triplet = remote.characterKnown = remote.aim = false;
       remote.shot = 0;
@@ -337,7 +444,7 @@
       lastGuestHit = remote.hit = 0;
       nextSend = nextDeploy = nextIceDeploy = nextWoodDeploy = 0;
       if (role === "host") {
-        game.runDifficulty = difficulty[difficultyInput.value] || difficulty.hard;
+        game.runDifficulty = ASHFALL_DIFFICULTY[difficultyInput.value] || ASHFALL_DIFFICULTY.hard;
         campaignGame.runDifficulty = game.runDifficulty;
         campaign.reset();
       }
@@ -417,6 +524,7 @@
       try { packet = JSON.parse(raw); } catch { return; }
       if (!packet || typeof packet !== "object") return;
       if (role === "host") {
+        if (hostPaused) return;
         if (packet.type === "pose") viewPacket(packet.pose);
         if (packet.type === "deploy" && phase === "active" &&
             remote.alive && viewPacket(packet.pose) && performance.now() >= nextDeploy) {
@@ -451,7 +559,17 @@
         takeShot(1, remote.eye, shotDirection.normalize(), { damage: peerWeapon().damage, range: peerWeapon().range });
         return;
       }
-      if (packet.type === "world") { pushSnapshot(packet); return; }
+      if (packet.type === "world") {
+        const paused = packet.paused === true;
+        if (hostPaused !== paused) {
+          hostPaused = paused;
+          syncPause();
+          if (menuOpen) menuStatus();
+          if (!paused) resetTimeline();
+        }
+        if (!paused) pushSnapshot(packet);
+        return;
+      }
       if (renderTs !== null && Number.isFinite(packet.ts)) {
         if (eventQueue.length < 400) eventQueue.push(packet);
         return;
@@ -481,7 +599,10 @@
         if (packet.customAudio) game.audio?.play?.("ankylo_death", { pos, gain: 1.25 });
         return;
       }
-      if (packet.type === "radio") { hud.radio(packet.line, packet.seconds, packet.clip); return; }
+      if (packet.type === "radio") {
+        hud.radio(campaignRadioText(packet.radioKey) ?? packet.line, packet.seconds, packet.clip);
+        return;
+      }
       if (packet.type === "music") { game.events.emit("arena:music", packet.settings); return; }
       if (packet.type === "deployDenied") { hud.message("Cannot deploy a sentry here", 1.4); return; }
       if (packet.type === "woodDenied") { hud.message(packet.message, 1.4); return; }
@@ -496,7 +617,7 @@
         });
         game.fx?.tracer?.(from, to, { trail: false, intensity: 10,
           color: packet.ice ? 0x00f0ff : undefined, coreColor: packet.ice ? 0xc9faff : undefined });
-        game.audio?.play?.("sentry_shot", { pos: from, gain: .65 });
+        if (packet.playSound !== false) game.audio?.play?.("sentry_shot", { pos: from, gain: .65 });
         return;
       }
     }
@@ -600,7 +721,9 @@
         reason = packet.reason;
         worldHud.wave = packet.wave;
         worldHud.stage = packet.stage;
+        const hostDied = remote.alive && packet.hostAlive === false;
         remote.alive = packet.hostAlive;
+        if (hostDied) game.audio?.play?.("death", { gain: 1, jitter: 0 });
         const reviveId = packet.guestReviveId;
         guestReviveSeconds = Number.isFinite(packet.guestReviveSeconds) ? packet.guestReviveSeconds : null;
         if (Number.isSafeInteger(reviveId) && reviveId > guestAppliedRevive) {
@@ -680,7 +803,7 @@
       } catch (error) {
         if (epoch !== generation) return;
         if ([403, 404, 410].includes(error.status)) {
-          leave(error.status === 404 ? "This co-op session has ended. Create a new room." : error.message);
+          leave("This co-op room has closed. Create or join another room.");
           return;
         }
         retrySince ??= performance.now();
@@ -700,14 +823,22 @@
       retrySince = null;
       peerActive = data.peerActive !== false;
       try {
+        if (role === "host" && connected && (!data.connected || data.peerJoined !== peerJoined)) {
+          leave("Your teammate left. Room code: " + credentials.code + " · Waiting for a teammate", null, true);
+        }
         if (data.connected && !connected) {
+          const equipped = await game.equipCharacter(selectedCharacter, () => epoch === generation);
+          if (!equipped) return;
+          weapon = equipped;
+          peerJoined = data.peerJoined;
           connected = true;
           startSession();
         }
         for (const packet of newestSnapshots(data.packets)) receive(packet);
       } catch (error) {
+        if (epoch !== generation) return;
         console.error("[LAN] Could not apply relay packets", error);
-        leave("Co-op synchronization failed. Check this browser console for details.");
+        leave("Co-op synchronization failed. Check this browser console for details.", "cancel-setup");
         return;
       }
       setTimeout(() => poll(epoch), connected ? 0 : 230);
@@ -725,6 +856,7 @@
       game.audio?.resume?.();
       const epoch = ++generation;
       hostButton.disabled = joinButton.disabled = enter.disabled = true;
+      chooseCharacter.disabled = playSoloButton.disabled = true;
       cancel.hidden = false;
       difficultyInput.disabled = true;
       status.textContent = mode === "host" ? "Creating room..." : "Joining room...";
@@ -733,21 +865,35 @@
         if (epoch !== generation) { api("leave", { ...result, intent: "cancel-setup" }).catch(() => {}); return; }
         role = mode;
         credentials = result;
-        status.textContent = mode === "host" ? `Room code: ${result.code} · Waiting for a teammate` : "Connecting...";
+        playSoloButton.disabled = false;
+        status.textContent = mode === "host"
+          ? L(`Mã phòng: ${result.code} · Đang chờ đồng đội`, `Room code: ${result.code} · Waiting for a teammate`)
+          : L("Đang kết nối...", "Connecting...");
         poll(epoch);
       } catch (error) {
         if (epoch === generation) leave(error.message);
       }
     }
     hostButton.onclick = () => joinRoom("host");
+    chooseCharacter.onclick = async () => {
+      if (credentials) return;
+      const character = await pickAshfallCharacterFromMenu(ui, chooseCharacter);
+      if (!character) return;
+      selectedCharacter = character;
+      node("[data-selected-character]").textContent = character.name;
+    };
+    playSoloButton.onclick = () => {
+      if (credentials) confirmLeave(true);
+      else navigateAshfallMode("0", selectedCharacter);
+    };
     joinButton.onclick = () => {
       entry.hidden = cancel.hidden = false;
       hostButton.disabled = joinButton.disabled = true;
       codeInput.focus();
     };
     enter.onclick = () => joinRoom("join");
-    cancel.onclick = () => leave("", "cancel-setup");
-    node("[data-leave]").onclick = () => leave("", "leave-button");
+    cancel.onclick = () => role === "host" && credentials
+      ? confirmLeave() : leave("", "cancel-setup");
 
     function respawn() {
       reloadTime = -1;
@@ -784,7 +930,7 @@
           if (player.alive && game.character?.weapon?.viewmodel === "raven" && input.pressed("alt")) {
             if (!sentries.placeIce(player, "host")) hud.message("Cannot deploy an ice sentry here", 1.4);
           }
-          if (player.alive && localTriplet && input.pressed("alt")) {
+          if (player.alive && localTriplet() && input.pressed("alt")) {
             const error = game.woodAnkylos.deploy(player, "host");
             if (error) hud.message(error, 1.4);
           }
@@ -819,14 +965,19 @@
         matchText.textContent = peerActive ? "Reconnecting to the LAN relay…" : "Waiting for teammate to reconnect…";
         return false;
       }
-      if (reloadTime >= 0) {
+      if (hostPaused && role !== "host") {
+        matchText.textContent = "Paused by host";
+        return false;
+      }
+      if (!hostPaused && reloadTime >= 0) {
         reloadTime = player.alive && weapon.state === "reloading" ? reloadTime + dt : -1;
       }
       const now = performance.now();
       const running = phase === "active" || phase === "entry";
       if (role === "host") {
         flameFrames = [];
-        if (running) simulate(dt, now);
+        if (running && !hostPaused) simulate(dt, now);
+        if (hostPaused && Number.isFinite(remote.hurtAt)) remote.hurtAt += dt * 1000;
       } else {
         playback(dt);
         game.enemies.lanApply(frameAnkylos, dt);
@@ -837,7 +988,7 @@
           defense.updateAmmoPickup();
           if (player.alive && game.character?.weapon?.viewmodel === "raven" && input.pressed("alt"))
             send({ type: "deployIce", pose: pose() });
-          if (player.alive && localTriplet && input.pressed("alt"))
+          if (player.alive && localTriplet() && input.pressed("alt"))
             send({ type: "deployWood", pose: pose() });
           if (player.alive && input.pressed("deploySentry")) send({ type: "deploy", pose: pose() });
           if (transportReady && player.alive && transport.nearby(player.pos)) {
@@ -848,7 +999,7 @@
       }
       if (now >= nextSend) {
         nextSend = now + 55;
-        send(role === "host" ? { type: "world", hostPose: pose(), hostAlive: player.alive,
+        send(role === "host" ? { type: "world", hostPose: pose(), hostAlive: player.alive, paused: hostPaused,
           guestHealth: remote.health, guestHit: remote.hit, guestReviveId,
           guestReviveSeconds: guestRevive.seconds(), phase, reason, hud: worldHud,
           stage: campaign.stage, wave: campaign.wave, stageStarted, transportReady,
@@ -859,6 +1010,7 @@
           beams: [...beamFrames], flames: flameFrames }
           : { type: "pose", pose: pose() });
       }
+      if (hostPaused) return false;
       const triplet = remote.triplet === true;
       loadAlly(triplet);
       const ally = avatars.get(triplet);
@@ -876,7 +1028,15 @@
         clearReplicas();
         hud.setPrompt(null);
         game.events.emit("game:state", { state: phase === "victory" ? "complete" : "dead" });
-        if (phase === "victory") game.events.emit("arena:music", { track: "ambient" });
+        if (phase === "victory") {
+          session.state = "complete";
+          menuOpen = false;
+          match.hidden = true;
+          hud.clearRadio?.();
+          menu.root.querySelector('[data-f="result-status"]').hidden = true;
+          menu.show("complete");
+          game.events.emit("arena:music", { track: "ambient" });
+        }
       }
       const observing = !player.alive && remote.alive && !ended;
       const label = !synced ? "Synchronizing…" : phase === "entry" ? "Enter the arena"
@@ -910,6 +1070,7 @@
         input.exitLock?.();
         return false;
       }
+      if (menuOpen) return false;
       if (player.alive && !player.enabled) {
         player.enabled = true;
         input.setGameplay?.(true);

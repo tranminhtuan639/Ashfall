@@ -1134,7 +1134,7 @@
       O(dt);
       if (canFire && Math.abs(m.tyaw) < .55) {
         if (!shotsLeft && m.cool <= 0) {
-          shotsLeft = small ? 2 : 4;
+          shotsLeft = small ? 2 : Gt.burst;
           windup = small ? .35 : .6;
           s.events.emit("enemy:telegraph", { enemy: m, pos: m.muzzle, time: windup });
         }
@@ -1163,6 +1163,7 @@
       const j = s.level?.raycastArena?.(m.muzzle, Po, wall?.dist ?? 28) || wall;
       const Q = s.combat.enemyShot(m.muzzle, Po, { targetPlayer: T,
           damage: Math.max(0, Gt.shotDamage * m.damageScale - (m.size === 1 ? 0 : 1)),
+          playerDamageBonus: (s.runDifficulty?.enemyDamageBonus ?? 0) / (m.size === 1 ? 2 : Gt.burst),
           range: 28,
         })
           ? m.muzzle.distanceTo(Vf)
@@ -1765,14 +1766,14 @@
     nx = -90,
     WC = 450,
     GC = {
-      0: "N",
-      45: "NE",
-      90: "E",
-      135: "SE",
-      180: "S",
-      225: "SW",
-      270: "W",
-      315: "NW",
+      0: "B",
+      45: "ĐB",
+      90: "Đ",
+      135: "ĐN",
+      180: "N",
+      225: "TN",
+      270: "T",
+      315: "TB",
     },
     ix = 2 * Math.PI * 19;
   function li(i, e, t) {
@@ -1818,7 +1819,10 @@
     transportHealth.style.width = "min(360px, 65vw)";
     transportHealth.style.textAlign = "center";
     bossHealth.hidden = transportHealth.hidden = true;
-    const roundCountdown = li("div", "h-round-countdown");
+    const roundCountdown = li("div", "h-round-countdown",
+      '<strong class="h-round-stage"></strong><span class="h-round-timer"></span>');
+    const roundStage = roundCountdown.querySelector(".h-round-stage");
+    const roundTimer = roundCountdown.querySelector(".h-round-timer");
     roundCountdown.hidden = true;
     t.append(bossHealth, transportHealth, roundCountdown);
     let n = li("div", "h-compass"),
@@ -1831,7 +1835,7 @@
         Te = ve % 15 === 0;
       ((o += `<i class="${_e ? "mj" : Te ? "md" : "mn"}" style="left:${ce}px"></i>`),
         _e
-          ? (o += `<b class="${ve % 90 === 0 ? "card" : "ic"}" style="left:${ce}px">${GC[ve]}</b>`)
+          ? (o += `<b class="${ve % 90 === 0 ? "card" : "ic"}" style="left:${ce}px">${compassLabel(ve)}</b>`)
           : ve % 15 === 0 &&
             (o += `<b class="num" style="left:${ce}px">${String(ve).padStart(3, "0")}</b>`));
     }
@@ -1904,7 +1908,7 @@
     let j = li(
       "div",
       "comms",
-      '<span class="comms-who">Handler</span><span class="comms-t"></span>',
+      '<span class="comms-who">Handler · Radio</span><span class="comms-t"></span>',
     );
     (j.setAttribute("role", "status"), j.setAttribute("aria-live", "polite"));
     let N = j.querySelector(".comms-t");
@@ -1980,7 +1984,7 @@
         let ce = String(
           (k && (k.type || (k.enemy && k.enemy.type))) || "machine",
         ).toUpperCase();
-        ((fe = I.feed(`<b>${ce}</b> destroyed`)), (le = i.time.frame));
+        ((fe = I.feed(`Đã hạ <b>${ce}</b>`)), (le = i.time.frame));
       }),
       i.events.on("player:hit", (k) => {
         if (!k || !k.fromPos) return;
@@ -2003,9 +2007,10 @@
       setStageCountdown(stage, seconds) {
         roundCountdown.hidden = stage == null;
         if (stage == null) return;
-        const label = "Stage " + stage + " will start in " + seconds +
-          (seconds === 1 ? " second." : " seconds.");
-        if (roundCountdown.textContent !== label) roundCountdown.textContent = label;
+        const stageLabel = `Stage ${stage}`;
+        const timerLabel = `Starts in ${seconds}s`;
+        if (roundStage.textContent !== stageLabel) roundStage.textContent = stageLabel;
+        if (roundTimer.textContent !== timerLabel) roundTimer.textContent = timerLabel;
       },
       setBossHealth(value) {
         bossHealth.hidden = value == null;
@@ -2024,7 +2029,7 @@
         if (value != null) transportHealth.querySelector("i").style.transform = "scaleX(" + (value / 100) + ")";
       },
       setObjective(k) {
-        ((k = k || ""),
+        ((k = trText(k || "")),
           k !== re &&
             ((re = k),
             ($ = 0),
@@ -2082,6 +2087,7 @@
         });
       },
       setPrompt(k, ce = 0, mode = "hold") {
+        k = trText(k);
         let ve = !!k;
         i.input.setPrompt?.(ve && mode !== "status");
         if (
@@ -2094,7 +2100,7 @@
         const hold = mode === "hold";
         promptRing.style.display = _.style.display = hold ? "" : "none";
         let _e = mode === "status" ? "" : i.input.touch
-          ? "USE"
+          ? L("DÙNG", "USE")
           : i.input.gamepad && !i.input.locked
             ? "Y"
             : "E";
@@ -2102,7 +2108,7 @@
           ((X.promptKey = _e),
           (_.textContent = _e),
           _.classList.toggle("wide", _e.length > 1));
-        let Te = mode === "status" ? k : mode === "press" ? `[${_e}] ${k}` : `Hold ${_e} \u2014 ${k}`;
+        let Te = mode === "status" ? k : mode === "press" ? `[${_e}] ${k}` : `${L("Giữ", "Hold")} ${_e} \u2014 ${k}`;
         Te !== X.promptText && ((X.promptText = Te), (M.textContent = Te));
         let Pe = Math.round(ce * 200) / 200;
         Pe !== X.promptT &&
@@ -2111,7 +2117,11 @@
           m.classList.toggle("busy", Pe > 0));
       },
       radio(k, ce = 4.5, voice = null) {
-        k && me.push({ text: k, secs: ce, voice });
+        k && me.push({
+          text: trText(k),
+          secs: ce,
+          voice,
+        });
       },
       clearRadio() {
         i.audio?.stopHandlerVoice?.();
@@ -2124,7 +2134,8 @@
           d.offsetWidth,
           d.classList.add("on"));
       },
-      message(k, ce = 3) {
+      message(k, ce = 3, kind) {
+        w.classList.toggle("h-wave", kind === "wave");
         ((w.textContent = k || ""),
           (L = k ? ce : 0),
           w.classList.toggle("on", !!k));
@@ -2290,15 +2301,15 @@
       let Ie = dt <= Math.ceil(Ne * 0.27),
         Be =
           ve.state === "reloading"
-            ? "Reloading"
+            ? "Đang nạp đạn"
             : dt === 0
               ? xe > 0
                 ? i.input.touch
-                  ? "Reload"
+                  ? "Nạp đạn"
                   : "R \u2014 Reload"
-                : "Empty"
+                : "Hết đạn"
               : Ie
-                ? "Low ammo"
+                ? "Sắp hết đạn"
                 : "";
       (Be !== X.cue &&
         ((X.cue = Be),
@@ -2380,10 +2391,12 @@
     }
     return (R(), I);
   }
+  const ASHFALL_DIFFICULTY_LABELS = { easy: "Easy", medium: "Medium", hard: "Hard" };
+  const ASHFALL_QUALITY_LABELS = { low: "Low", medium: "Medium", high: "High", ultra: "Ultra", test: "Test" };
   const ASHFALL_DIFFICULTY = {
-    easy: { sentryLimit: 8, enemyHealth: .55 },
-    medium: { sentryLimit: 6, enemyHealth: .8 },
-    hard: { sentryLimit: 4, enemyHealth: 1 },
+    easy: { sentryLimit: 8, enemyHealth: .55, enemyDamageBonus: 0 },
+    medium: { sentryLimit: 6, enemyHealth: .8, enemyDamageBonus: 1 },
+    hard: { sentryLimit: 4, enemyHealth: 1, enemyDamageBonus: 2 },
   };
   var fM = "saltline.settings.v1",
     XC = { difficulty: "hard", quality: "auto", sens: 1, invertY: !1, volume: 0.8, fov: Pi.fov },
@@ -2414,7 +2427,7 @@
   var $C = `
   <dl class="keys">
     <div><dt>Move</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd></div>
-    <div><dt>Look</dt><dd>Mouse</dd></div>
+    <div><dt>Nhìn</dt><dd>Mouse</dd></div>
     <div><dt>Fire</dt><dd>Left button</dd></div>
     <div><dt>Aim</dt><dd>Right button</dd></div>
     <div><dt>Reload</dt><dd><kbd>R</kbd></dd></div>
@@ -2423,14 +2436,15 @@
     <div><dt>Crouch</dt><dd><kbd>C</kbd> or <kbd>Ctrl</kbd></dd></div>
     <div><dt>Melee</dt><dd><kbd>F</kbd></dd></div>
     <div><dt>Deploy sentry</dt><dd><kbd>1</kbd></dd></div>
+    <div><dt>Character skill</dt><dd><kbd>Q</kbd></dd></div>
     <div><dt>Resupply at an ammo crate</dt><dd><kbd>E</kbd></dd></div>
     <div><dt>Extract at the transport when cleared</dt><dd><kbd>2</kbd></dd></div>
-    <div><dt>Pause</dt><dd><kbd>Esc</kbd> or <kbd>P</kbd></dd></div>
+    <div><dt>${L("Tạm dừng", "Pause")}</dt><dd><kbd>Esc</kbd> / <kbd>Tab</kbd> / <kbd>P</kbd></dd></div>
   </dl>`,
     ZC = `
   <dl class="keys">
     <div><dt>Move</dt><dd>Left thumb, anywhere</dd></div>
-    <div><dt>Look</dt><dd>Drag the right side</dd></div>
+    <div><dt>Nhìn</dt><dd>Drag the right side</dd></div>
     <div><dt>Fire</dt><dd>Hold FIRE, drag to track</dd></div>
     <div><dt>Aim</dt><dd>AIM toggles</dd></div>
     <div><dt>Reload</dt><dd>RLD</dd></div>
@@ -2447,41 +2461,69 @@
     <div class="m-veil"></div>
     <div class="m-bars"><i></i><i></i></div>
 
-    <section class="m-screen m-title" data-s="title" aria-label="Saltline Ashfall">
+    <section class="m-screen m-title" data-s="title" aria-label="Ashfall — menu chính">
       <div class="m-title-main">
-        <h1 class="ashfall-title">Ashfall</h1>
+        <h1 class="ashfall-title"><span>Arena of ash</span>Ashfall</h1>
         <p class="ashfall-brief">Defend the transport. Survive four stages. Take down the Apex Spinosaurus.</p>
-        <nav class="ashfall-actions" aria-label="Main menu">
-          <button class="btn primary" data-act="deploy">Play</button>
+        <div class="af-hero" data-f="hero">
+          <span class="af-hero-k">Operator</span>
+          <b data-f="hero-name">—</b>
+          <span class="af-hero-w" data-f="hero-weapon"></span>
+          <button class="af-link" data-act="change-hero" type="button">Change</button>
+        </div>
+        ${i.params.lan === "1" ? "" : `
+          <div class="af-difficulty">
+            <span class="af-difficulty-label" id="l-difficulty">Difficulty</span>
+            <div class="af-difficulty-options" role="group" aria-labelledby="l-difficulty">
+              ${Object.entries(ASHFALL_DIFFICULTY_LABELS).map(([level, label]) =>
+                `<button type="button" data-difficulty="${level}" aria-pressed="false">${label}</button>`).join("")}
+            </div>
+            <p data-f="title-diff" aria-live="polite"></p>
+          </div>`}
+        <nav class="ashfall-actions" aria-label="Menu chính">
+          <button class="btn primary" data-act="deploy"><span>Deploy</span><kbd>Enter</kbd></button>
           <button class="btn" data-act="settings">Settings</button>
           <button class="btn" data-act="controls">Controls</button>
-          <button class="btn" data-act="intel">Intel</button>
+          <button class="btn" data-act="intel">Tình báo</button>
+          ${i.params.lan !== "1" ? `<button class="btn" data-act="play-coop">${L("Chơi phối hợp", "Play Co-op")}</button>` : ""}
         </nav>
+        <ol class="af-route" aria-label="Lộ trình chiến dịch">
+          <li><b>1</b>Raptor swarm</li><li><b>2</b>Mecha Ankylos</li><li><b>3</b>Giga inferno</li><li class="boss"><b>4</b>Apex Spinosaurus</li>
+        </ol>
         <button class="btn small ashfall-audio" data-act="audio" hidden>Enable audio</button>
         <p class="m-note">Based on <strong>Saltline</strong> by Felix Rieseberg</p>
       </div>
     </section>
 
-    <section class="m-screen m-card" data-s="paused" aria-label="Paused">
-      <div class="m-k">Operation on hold</div>
-      <h2 class="m-h">Paused</h2>
+    <section class="m-screen m-card" data-s="paused" aria-label="${L("Tạm dừng", "Paused")}">
+      <div class="m-k">${i.params.lan === "1" ? "LAN Co-op" : "Operation on hold"}</div>
+      <h2 class="m-h">${i.params.lan === "1" ? "Co-op Menu" : "Paused"}</h2>
       <p class="m-line" data-f="lookmode"></p>
       <div class="m-actions col">
-        <button class="btn primary" data-act="resume">Resume</button>
-        <button class="btn" data-act="settings">Settings</button>
-        <button class="btn" data-act="controls">Controls</button>
-        <button class="btn" data-act="restart">Restart campaign</button>
+        <button class="btn primary" data-act="resume">${L("Tiếp tục", "Resume")}</button>
+        <button class="btn" data-act="settings">${L("Cài đặt", "Settings")}</button>
+        <button class="btn" data-act="controls">${L("Điều khiển", "Controls")}</button>
+        ${i.params.lan === "1"
+          ? `<button class="btn" data-act="intel">${L("Tình báo", "Intel")}</button><button class="btn" data-act="play-solo">${L("Chơi đơn", "Play Solo")}</button><button class="btn" data-act="leave-room">${L("Rời phòng", "Leave Room")}</button>`
+          : `<button class="btn" data-act="restart">${L("Chọn nhân vật và chơi lại chiến dịch", "Choose Character and Restart Campaign")}</button><button class="btn" data-act="play-coop">${L("Chơi phối hợp", "Play Co-op")}</button>`}
       </div>
     </section>
 
-    <section class="m-screen m-card m-dead" data-s="dead" aria-label="Signal lost">
+    <section class="m-screen m-card m-dead" data-s="dead" aria-label="Nhiệm vụ thất bại">
       <div class="m-k">Mission failed</div>
       <h2 class="m-h" data-f="dead-reason">Signal lost</h2>
       <dl class="m-stats"><div><dt>Time survived</dt><dd data-f="dead-time">00:00</dd></div></dl>
       <div class="m-actions col"><button class="btn primary" data-act="retry">Retry</button></div>
     </section>
 
-    <section class="m-screen m-card m-debrief" data-s="complete" aria-label="Debrief">
+    <section class="m-screen m-card m-debrief" data-s="complete" aria-label="Tổng kết">
+      ${i.params.lan === "1" ? `
+      <div class="m-k">Co-op Victory</div>
+      <h2 class="m-h">Campaign Complete</h2>
+      <p class="m-line">Team extracted successfully.</p>
+      <p class="m-line" data-f="result-status" role="status" hidden></p>
+      <div class="m-actions col"><button class="btn primary" data-act="back-to-coop">Back to Menu</button></div>
+      ` : `
       <div class="m-k">Campaign debrief</div>
       <h2 class="m-h">Challenge Complete!</h2>
       <div class="m-rating"><span>Rating</span><b data-f="rating">Clean</b></div>
@@ -2492,39 +2534,34 @@
         <div><dt>Retries</dt><dd data-f="retries">0</dd></div>
       </dl>
       <div class="m-actions col"><button class="btn primary" data-act="redeploy">Play again</button></div>
+      `}
     </section>
 
-    <div class="panel" role="dialog" aria-modal="true" aria-label="Settings, controls and enemy intel" tabindex="-1" hidden>
+    <div class="panel" role="dialog" aria-modal="true" aria-label="Cài đặt, điều khiển và tình báo" tabindex="-1" hidden>
       <header class="panel-h">
         <div class="tabs" role="tablist">
           <button class="tab" role="tab" data-tab="settings" aria-selected="true">Settings</button>
           <button class="tab" role="tab" data-tab="controls" aria-selected="false">Controls</button>
-          <button class="tab" role="tab" data-tab="intel" aria-selected="false">Intel</button>
+          <button class="tab" role="tab" data-tab="intel" aria-selected="false">Tình báo</button>
         </div>
         <button class="btn small" data-act="close-panel">Close</button>
       </header>
       <div class="panel-b" data-pane="settings">
-        <div class="row"><label id="l-difficulty">Difficulty</label>
-          <div class="seg" role="group" aria-labelledby="l-difficulty">
-            ${Object.keys(ASHFALL_DIFFICULTY).map(level => `<button data-difficulty="${level}" aria-pressed="false">${level[0].toUpperCase() + level.slice(1)}</button>`).join("")}
-          </div>
-        </div>
-        <p class="panel-note" data-f="difficulty-note" aria-live="polite"></p>
         <div class="row"><label id="l-q">Graphics quality</label>
-          <div class="seg" role="group" aria-labelledby="l-q">${dM.map((U) => `<button data-q="${U}" aria-pressed="false">${U}</button>`).join("")}</div></div>
+          <div class="seg" role="group" aria-labelledby="l-q">${dM.map((U) => `<button data-q="${U}" aria-pressed="false">${ASHFALL_QUALITY_LABELS[U] || U}</button>`).join("")}</div></div>
         <div class="row"><label for="s-sens">Mouse sensitivity</label><div class="slider"><input id="s-sens" type="range" min="0.2" max="3" step="0.05"><output data-o="sens"></output></div></div>
         <div class="row"><label id="l-inv">Invert Y</label><button class="toggle" data-act="invert" aria-labelledby="l-inv" aria-pressed="false"><i></i><span>Off</span></button></div>
         <div class="row"><label for="s-vol">Master volume</label><div class="slider"><input id="s-vol" type="range" min="0" max="100" step="1"><output data-o="vol"></output></div></div>
-        <div class="row"><label for="s-fov">Field of view</label><div class="slider"><input id="s-fov" type="range" min="60" max="95" step="1"><output data-o="fov"></output></div></div>
+        <div class="row"><label for="s-fov">Góc nhìn (FOV)</label><div class="slider"><input id="s-fov" type="range" min="60" max="95" step="1"><output data-o="fov"></output></div></div>
         <div class="row" data-row="fs"><label id="l-fs">Display</label><button class="btn small" data-act="fullscreen" aria-labelledby="l-fs fs-t"><span id="fs-t">Enter fullscreen</span></button></div>
         <p class="panel-note" data-f="qnote"></p>
       </div>
       <div class="panel-b" data-pane="controls" hidden>
-        <h3>Keyboard \xB7 Mouse</h3>${$C}
+        <h3>Keyboard · Mouse</h3>${$C}
         <p class="panel-note">If the browser will not capture the mouse, hold a mouse button and drag to look (left also fires, right also aims). Arrow keys or <kbd>I</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd> turn, <kbd>Enter</kbd> fires.</p>
         <h3>Touch</h3>${ZC}
         <h3>Gamepad</h3>
-        <p class="panel-note">Sticks move and look \xB7 RT fire \xB7 LT aim \xB7 A jump \xB7 B crouch \xB7 X reload \xB7 L3 sprint \xB7 Start pause.</p>
+        <p class="panel-note">Sticks move and look · RT fire · LT aim · A jump · B crouch · X reload · L3 sprint · Start pause.</p>
       </div>
       <div class="panel-b" data-pane="intel" hidden>
         <div class="ashfall-intel">
@@ -2532,8 +2569,8 @@
           <article><h3>Large Raptor</h3><p>The oversized hunter pursues you and tries to catch you in its blast. Back away when it starts charging.</p></article>
           <article><h3>Ankylosaurus</h3><p>Priority target. Its dorsal machine gun fires accurate bursts, and larger units split into smaller Ankylo when destroyed.</p></article>
           <article><h3>Giganotosaurus</h3><p>Breathes fire at long range and bites if you get too close.</p></article>
-          <article><h3>Purple Giganotosaurus</h3><p>Twice the size of a standard Giga, with more health and the same long-range fire and close-range bite.</p></article>
-          <article><h3>Purple Giga Minion</h3><p>As large as a standard Giga, with more health. Spino can summon another pair while it is alive.</p></article>
+          <article><h3>Giganotosaurus tím</h3><p>Twice the size of a standard Giga, with more health and the same long-range fire and close-range bite.</p></article>
+          <article><h3>Giga tím tay sai</h3><p>As large as a standard Giga, with more health. Spino can summon another pair while it is alive.</p></article>
           <article><h3>Apex Spinosaurus</h3><p>The campaign's final target. It summons Purple Giga Minions with its roar, breathes fire and fires a charged lightning beam. Clear its reinforcements before extracting.</p></article>
         </div>
       </div>
@@ -2601,7 +2638,11 @@
         button.setAttribute("aria-pressed", String(button.dataset.difficulty === n.difficulty));
       }
       const difficulty = ASHFALL_DIFFICULTY[n.difficulty];
-      c("difficulty-note").textContent = `Max ${difficulty.sentryLimit} sentries · Enemy HP ${Math.round(difficulty.enemyHealth * 100)}% · Applies when a run starts`;
+      const difficultyNote = c("title-diff");
+      if (difficultyNote) difficultyNote.textContent =
+        `Max ${difficulty.sentryLimit} sentries · Enemy HP ${Math.round(difficulty.enemyHealth * 100)}%`;
+      c("hero-name").textContent = i.character?.name || "Chiến binh";
+      c("hero-weapon").textContent = i.character?.weapon?.name || "";
       ((u.value = n.sens),
         (h.value = Math.round(n.volume * 100)),
         (f.value = n.fov),
@@ -2610,11 +2651,11 @@
         (o('[data-o="fov"]').textContent = Math.round(n.fov) + "\xB0"));
       let T = o('[data-act="invert"]');
       (T.setAttribute("aria-pressed", String(n.invertY)),
-        (T.querySelector("span").textContent = n.invertY ? "On" : "Off"),
+        (T.querySelector("span").textContent = n.invertY ? "Bật" : "Tắt"),
         (c("qnote").textContent =
           n.quality === "auto"
-            ? `Quality was picked for this device (${U || "default"}). Lower it if the frame rate struggles.`
-            : "Quality changes apply at once; shadows and reflections may take a moment to rebuild."));
+            ? `Quality was picked for this device (${ASHFALL_QUALITY_LABELS[U] || U || "default"}). Lower it if the frame rate struggles.`
+            : "Thay đổi áp dụng ngay; bóng đổ và phản chiếu có thể mất vài giây để dựng lại."));
     }
     (u.addEventListener("input", () => {
       ((n.sens = +u.value), v("sens"), g(), Wf(n));
@@ -2636,7 +2677,7 @@
       document.webkitFullscreenEnabled !== !1) ||
       (x.hidden = !0);
     function _() {
-      y.textContent = "Fullscreen is not available here";
+      y.textContent = "Không hỗ trợ toàn màn hình ở đây";
     }
     function M() {
       try {
@@ -2653,7 +2694,7 @@
       }
     }
     let E = () => {
-      y.textContent = b() ? "Exit fullscreen" : "Enter fullscreen";
+      y.textContent = b() ? "Thoát toàn màn hình" : "Bật toàn màn hình";
     };
     (document.addEventListener("fullscreenchange", E),
       document.addEventListener("webkitfullscreenchange", E));
@@ -2762,6 +2803,7 @@
           return !a.hidden;
         },
         closePanel: S,
+        refresh: g,
         show(U) {
           U !== p &&
             ((p = U),
@@ -2780,7 +2822,7 @@
         setLookMode(U) {
           c("lookmode").textContent = U || "";
         },
-        setDead({ time: U, reason = "Signal lost" }) {
+        setDead({ time: U, reason = "Mất tín hiệu" }) {
           c("dead-reason").textContent = reason;
           c("dead-time").textContent = O(U);
         },
@@ -2824,8 +2866,8 @@
       "NORTH-WEST",
     ],
     _l = {
-      intro: "Private, this is Handler. Move into the arena and secure the transport.",
-      low: "Run for your life, private, RUN FOR IT!",
+      intro: "Binh nhì, Chỉ huy đây. Tiến vào đấu trường và bảo vệ xe vận tải.",
+      low: "Run for your life, Private! Run for it!",
     };
   function mM(i) {
     let e = (i.render && i.render.post) || {},
@@ -2848,11 +2890,20 @@
         resume() {
           j(!0);
         },
-        restart() {
-          (a(i.audio, "resume"),
-            r.requestLock(),
-            c.retries++,
-            U({ quick: !0, keepRetries: !0 }));
+        "play-coop"() {
+          if (_.state !== "paused" || window.confirm(L(
+            "Rời lượt chơi đơn hiện tại để chơi phối hợp?",
+            "Leave the current Solo campaign and switch to Co-op?"
+          ))) navigateAshfallMode("1", i.character);
+        },
+        async "change-hero"(event) {
+          if (await chooseSoloLoadout(event.target.closest("button"))) l.refresh();
+        },
+        async restart() {
+          if (_.state !== "paused") return;
+          if (!await chooseSoloLoadout(l.root.querySelector('[data-act="restart"]'))) return;
+          a(i.audio, "resume");
+          U({ quick: true });
         },
         retry() {
           (a(i.audio, "resume"),
@@ -2864,6 +2915,22 @@
           (a(i.audio, "resume"), r.requestLock(), U({ quick: !0 }));
         },
       });
+    async function chooseSoloLoadout(button) {
+      const character = await pickAshfallCharacterFromMenu(l.root, button);
+      if (!character) return false;
+      l.root.inert = true;
+      try {
+        await i.equipCharacter(character);
+        return true;
+      } catch (error) {
+        console.error("[Ashfall] Could not equip the selected character", error);
+        l.setLookMode(L("Không thể đổi nhân vật. Hãy thử lại.", "Could not switch character. Try again."));
+        return false;
+      } finally {
+        l.root.inert = false;
+        button.focus();
+      }
+    }
     l.applySettings();
     let c = {
         time: 0,
@@ -2914,7 +2981,7 @@
       r.setGameplay?.(false);
       r.exitLock();
       n.enabled = false;
-      l.setDead({ time: c.time, reason: "The transport was destroyed" });
+      l.setDead({ time: c.time, reason: "Xe vận tải đã bị phá hủy" });
       M("dead");
     });
     let E = { pos: [], look: [], len: 1, t: 0 };
@@ -2988,6 +3055,7 @@
         a(i.fx, "clear"),
         a(i.combat, "reset"),
         a(i.weapon, "reset"),
+        o.clearRadio?.(),
         (c.time = 0),
         (c.alertT = 0),
         (c.wasLow = false),
@@ -3029,7 +3097,7 @@
         o.show(!0),
         r.setGameplay && r.setGameplay(!0),
         C(!0),
-        o.setObjective("Enter the arena"),
+        o.setObjective("Tiến vào đấu trường"),
         M("playing"));
     }
     function C(P) {
@@ -3058,6 +3126,11 @@
         document.hidden && _.state === "playing" && G();
       }),
       addEventListener("keydown", (P) => {
+        if (_.state === "playing" && P.code === "Tab" && !P.repeat) {
+          P.preventDefault();
+          G();
+          return;
+        }
         _.state !== "title" ||
           l.panelOpen ||
           (P.code !== "Enter" && P.code !== "NumpadEnter") ||
@@ -3074,7 +3147,7 @@
             ? r.describeMode()
             : r.touch
               ? ""
-              : "Resume recaptures the mouse.",
+              : "Bấm Tiếp tục để khóa lại chuột.",
         ),
         o.show(!1),
         l.show("paused"),
@@ -3145,7 +3218,7 @@
           (c.time < 270 ? 2 : c.time < 400 ? 1 : 0) +
           (V >= 0.5 ? 2 : V >= 0.3 ? 1 : 0) +
           (c.retries === 0 ? 1 : 0),
-        L = ["Messy", "Loud", "Steady", "Clean", "Sharp", "Surgical"][Y];
+        L = ["Lộn xộn", "Ồn ào", "Vững vàng", "Gọn gàng", "Sắc bén", "Hoàn hảo"][Y];
       (l.setDebrief({
         time: c.time,
         accuracy: V,
@@ -3166,7 +3239,7 @@
             !p && u > 1.3 && ((p = !0), o.radio && o.radio(_l.intro, 4.2)),
             u > h - 0.6 &&
               !o.root?.classList.contains("on") &&
-              (o.show(!0), o.setObjective("Enter the arena")),
+              (o.show(!0), o.setObjective("Tiến vào đấu trường")),
             u >= h && (l.locationCard(!1), (e.fade = 0), T()),
             !0
           );
@@ -3188,7 +3261,7 @@
           const low = n.alive && n.health < 30;
           if (low && !c.wasLow && c.time >= c.nextLowWarning) {
             c.nextLowWarning = c.time + 15;
-            o.radio?.(_l.low, 4.6, "lowHealth");
+            o.radio?.(_l.low, 3.2, "lowHealth");
           }
           c.wasLow = low;
           return (

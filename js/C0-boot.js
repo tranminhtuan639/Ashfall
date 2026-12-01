@@ -40,7 +40,7 @@
     let i = Object.fromEntries(new URLSearchParams(location.search)),
       e = !!i.bench || location.hash === "#bench";
     e && ((i.noaudio = "1"), (i.autostart = "1"));
-    const character = await chooseAshfallCharacter(i, e, vM);
+    const character = e || i.show || i.shot || i.autostart ? null : preferredAshfallCharacter(i.operative);
     let t = {
       character,
       THREE: lt,
@@ -51,6 +51,26 @@
       quality: zy(i.q || (i.shot ? "test" : "")),
     };
     window.__G = t;
+    const loadouts = new Map();
+    t.equipCharacter = async (selected, isCurrent = () => true) => {
+      if (!loadouts.has(selected)) {
+        const loading = dm(t, selected).then(weapon => {
+          weapon.setVisible(false);
+          return weapon;
+        }).catch(error => {
+          loadouts.delete(selected);
+          throw error;
+        });
+        loadouts.set(selected, loading);
+      }
+      const weapon = await loadouts.get(selected);
+      if (!isCurrent()) return null;
+      t.weapon?.setVisible?.(false);
+      t.character = selected;
+      t.weapon = weapon;
+      t.audio?.setCharacter?.(selected);
+      return weapon;
+    };
     let n = i.show && gM[i.show] ? i.show : null;
     t.showcase = n;
     let s = null;
@@ -185,7 +205,7 @@
         (t.player = x_(t)),
         (t.combat = zv(t)),
         await Nr("Checking the rifle", 0.74),
-        await r("weapon", "weapon", () => dm(t)),
+        i.lan !== "1" && await r("weapon", "weapon", () => t.equipCharacter(character)),
         await Nr("Preparing controls", 0.82),
         await r("enemies", "enemies", () => Em(t)),
         await r("hud", "hud", () => hM(t)),
@@ -211,11 +231,11 @@
       !n && (i.shot || i.autostart))
     )
       try {
-        t.game.start({ skipIntro: !0 });
+        t.game.start({ skipIntro: true });
       } catch (h) {
         console.error("[boot] game.start failed", h);
       }
-    (i.noweapon && t.weapon.setVisible && t.weapon.setVisible(!1),
+    (i.noweapon && t.weapon?.setVisible?.(!1),
       e && eP(t),
       await Nr("Ready", 1),
       vM.classList.add("done"),
@@ -245,7 +265,7 @@
         let p = Math.min(f, 0.05);
         (i.dt && (p = +i.dt),
           (t.time.dt = p),
-          (t.time.t += p),
+          (t.time.t += t.game.state === "paused" ? 0 : p),
           (t.time.real = h / 1e3),
           t.time.frame++,
           u("input", p));

@@ -1,7 +1,7 @@
   function createWoodAnkyloCompanions(game) {
     if (game.woodAnkylos) return game.woodAnkylos;
     const units = new Map();
-    const size = .72, hitRadius = .62, maxHealth = 600, cooldown = 7;
+    const size = .72, hitRadius = .62, maxHealth = 600, squadSize = 4;
     const point = new W(), direction = new W(), muzzle = new W(), target = new W();
     const ray = new lt.Ray(), sphere = new lt.Sphere(new W(), hitRadius);
     let visualFactory = null, loadError = null, woodMaterial = null;
@@ -36,17 +36,13 @@
       root.visible = false;
       root.add(visual.mount);
       game.scene.add(root);
-      const unit = { owner, slot, visual, root, hp: 0, alive: false, remaining: 0, serial: 0,
+      const unit = { owner, slot, visual, root, hp: 0, alive: false, serial: 0,
         shot: 0, shootAt: 0, repath: 0, path: [], pathGoal: null, waypoint: 0, turretYaw: 0, pitch: 0, speed: 0 };
       unit.damage = amount => {
         if (!unit.alive || !(amount > 0)) return;
         unit.hp = Math.max(0, unit.hp - amount);
         if (!unit.hp) {
           unit.alive = false;
-          // Start the shared cooldown only when the last member falls.
-          if (![...units.values()].some(other => other.owner === owner && other.alive)) {
-            for (const other of units.values()) if (other.owner === owner) other.remaining = cooldown;
-          }
           unit.speed = 0;
           game.fx?.explosion?.(unit.root.position.clone().add(new W(0,.4,0)), .35, { customAudio: true });
         }
@@ -116,38 +112,39 @@
       deploy(player = game.player, owner = "local") {
         if (!player.alive || !player.onGround) return "Stand on solid ground to deploy";
         if (!visualFactory) return loadError ? "Could not load the wooden Ankylos" : "Loading wooden Ankylos...";
-        const squad = [...units.values()].filter(unit => unit.owner === owner);
-        if (squad.some(unit => unit.alive)) return "Your wooden Ankylos are still fighting";
-        const remaining = Math.max(0, ...squad.map(unit => unit.remaining));
-        if (remaining > 0) return "Wooden Ankylos ready in " + Math.ceil(remaining) + "s";
+        const openSlots = Array.from({ length: squadSize }, (_, slot) => slot)
+          .filter(slot => !units.get(owner + ":" + slot)?.alive);
+        if (!openSlots.length) return "Your wooden Ankylos are still fighting";
         const forward = player.forward.clone().setY(0).normalize();
         if (forward.lengthSq() < .01) return "Cannot deploy here";
         const side = new W(forward.z, 0, -forward.x);
         const eye = player.pos.clone().add(new W(0,.8,0));
-        let positions = null;
-        // Validate both positions before changing either member of the pair.
-        for (const [ahead, spread] of [[2.3,1], [3.2,1], [2.3,1.6], [3.4,1.6]]) {
-          const layout = [-1,1].map(sign => player.pos.clone().addScaledVector(forward,ahead)
-            .addScaledVector(side,sign*spread));
-          const valid = layout.every(pos => {
-            const height = game.physics.groundHeight(pos.x,pos.z,player.pos.y+.35);
-            if (!Number.isFinite(height) || Math.abs(height-player.pos.y)>.4 || !free(pos,height)) return false;
-            pos.y=height;
-            if ([...units.values()].some(other => other.alive && other.root.position.distanceToSquared(pos)<1.6**2)) return false;
-            const offset=pos.clone().add(new W(0,.55,0)).sub(eye);
-            return !wall(eye,offset.clone().normalize(),offset.length());
-          });
-          if (valid) { positions=layout; break; }
+        const occupied = [...units.values()].filter(unit => unit.alive).map(unit => unit.root.position);
+        const positions = [];
+        // Find room for all missing companions before spawning any of them.
+        const offsets = [[2.3, -1], [2.3, 1], [4.2, -1], [4.2, 1], [2.3, -3], [2.3, 3],
+          [4.2, -3], [4.2, 3], [3.2, -1], [3.2, 1], [2.3, -1.6], [2.3, 1.6]];
+        for (const [ahead, spread] of offsets) {
+          const pos = player.pos.clone().addScaledVector(forward, ahead).addScaledVector(side, spread);
+          const height = game.physics.groundHeight(pos.x, pos.z, player.pos.y + .35);
+          if (!Number.isFinite(height) || Math.abs(height - player.pos.y) > .4 || !free(pos, height)) continue;
+          pos.y = height;
+          if (occupied.some(other => other.distanceToSquared(pos) < 1.6 ** 2)) continue;
+          const offset = pos.clone().add(new W(0, .55, 0)).sub(eye);
+          if (wall(eye, offset.clone().normalize(), offset.length())) continue;
+          positions.push(pos);
+          occupied.push(pos);
+          if (positions.length === openSlots.length) break;
         }
-        if (!positions) return "Not enough clear space to deploy both wooden Ankylos";
-        for (let slot=0;slot<2;slot++) {
+        if (positions.length !== openSlots.length) return "Not enough clear space to deploy the wooden Ankylos";
+        for (const [index, slot] of openSlots.entries()) {
           const unit=getUnit(owner,slot);
-          unit.root.position.copy(positions[slot]);
+          unit.root.position.copy(positions[index]);
           unit.root.rotation.set(0,player.yaw || 0,0);
           unit.root.visible=unit.alive=true;
           unit.hp=maxHealth;
           unit.serial++;
-          unit.remaining=unit.repath=unit.shootAt=unit.speed=unit.turretYaw=unit.pitch=0;
+          unit.repath=unit.shootAt=unit.speed=unit.turretYaw=unit.pitch=0;
           unit.path=[];
           unit.pathGoal=null;
           unit.visual.reset(size);
@@ -158,7 +155,6 @@
       update(dt) {
         const candidates = targets();
         for (const unit of units.values()) {
-          unit.remaining = Math.max(0,unit.remaining-dt);
           if (!unit.root.visible) continue;
           if (!unit.alive) { pose(unit,0); continue; }
           unit.speed = 0;
@@ -255,7 +251,7 @@
       snapshot() {
         return [...units.values()].filter(unit=>unit.root.visible).map(unit=>({owner:unit.owner,slot:unit.slot,serial:unit.serial,
           position:unit.root.position.toArray(),yaw:unit.root.rotation.y,hp:unit.hp,
-          remaining:unit.remaining,speed:unit.speed,turretYaw:unit.turretYaw,pitch:unit.pitch}));
+          speed:unit.speed,turretYaw:unit.turretYaw,pitch:unit.pitch}));
       },
       apply(frames,dt) {
         const incoming=frames || [];
@@ -264,7 +260,7 @@
           const unit=getUnit(frame.owner,frame.slot ?? 0);
           if (!unit) continue;
           if (unit.serial!==frame.serial) unit.visual.reset(size);
-          Object.assign(unit,{serial:frame.serial,hp:frame.hp,remaining:frame.remaining,
+          Object.assign(unit,{serial:frame.serial,hp:frame.hp,
             speed:frame.speed,turretYaw:frame.turretYaw,pitch:frame.pitch,alive:frame.hp>0});
           unit.root.visible=true;
           unit.root.position.fromArray(frame.position);
@@ -275,7 +271,7 @@
       reset() {
         for (const unit of units.values()) {
           unit.root.visible=unit.alive=false;
-          unit.hp=unit.remaining=0;
+          unit.hp=0;
         }
       },
     };

@@ -1,4 +1,13 @@
-"""Serve the Ashfall build and relay packets between two browsers."""
+"""Relay packets between two Ashfall browsers (and optionally serve the build).
+
+    python ashfall_coop_server.py              -> relay + phục vụ dist/index.html (test local)
+    python ashfall_coop_server.py --relay-only -> CHỈ relay /lan/*, không phục vụ game (deploy Render)
+
+Game có thể nằm ở domain khác (vd. itch.io). Server bật CORS cho:
+  - *.itch.io, *.itch.zone (https), localhost/127.0.0.1 (http)
+  - các origin khác trong biến môi trường ALLOWED_ORIGINS (phân tách bằng dấu phẩy),
+    hoặc ALLOWED_ORIGINS=* để mở cho mọi origin.
+"""
 import argparse
 import json
 import os
@@ -17,6 +26,28 @@ WAKE = Condition(LOCK)  # đánh thức poll đang chờ khi peer vừa gửi g�
 POLL_HOLD = 0.04       # giữ poll rỗng tối đa 40ms thay vì trả rỗng ngay
 TIMEOUT = 120
 PEER_STALE_AFTER = 3
+RELAY_ONLY = False
+ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+
+
+def allowed_origin(origin):
+    """Giá trị cho Access-Control-Allow-Origin, hoặc None nếu origin không được phép."""
+    if not origin:
+        return None
+    if "*" in ALLOWED_ORIGINS:
+        return "*"
+    if origin in ALLOWED_ORIGINS:
+        return origin
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return None
+    host = parts.hostname or ""
+    if parts.scheme == "https" and (host in ("itch.io", "itch.zone") or host.endswith((".itch.io", ".itch.zone"))):
+        return origin
+    if parts.scheme == "http" and host in ("localhost", "127.0.0.1", "::1"):
+        return origin
+    return None
 
 
 
@@ -54,7 +85,7 @@ def exchange(route, body, client_ip="-"):
                 if code not in ROOMS:
                     break
             token = secrets.token_urlsafe(24)
-            ROOMS[code] = {token: {"last": now, "inbox": []}}
+            ROOMS[code] = {token: {"last": now, "inbox": [], "host": True, "joined": now}}
             return 200, {"code": code, "token": token}
 
         code = body.get("code")
@@ -67,7 +98,7 @@ def exchange(route, body, client_ip="-"):
             if len(room) != 1:
                 return 409, {"error": "Phòng đã đủ hai người."}
             token = secrets.token_urlsafe(24)
-            room[token] = {"last": now, "inbox": []}
+            room[token] = {"last": now, "inbox": [], "host": False, "joined": now}
             return 200, {"code": code, "token": token}
 
         token = body.get("token")
@@ -79,8 +110,13 @@ def exchange(route, body, client_ip="-"):
             if intent not in ("leave-button", "cancel-setup"):
                 print(f"[LAN] Ignored legacy leave request from {client_ip}.", flush=True)
                 return 409, {"error": "Bản game LAN đã cũ. Tải lại trang bằng Ctrl+F5."}
-            del ROOMS[code]
-            print(f"[LAN] Room closed by {client_ip}: {intent}.", flush=True)
+            if player["host"]:
+                del ROOMS[code]
+            else:
+                del room[token]
+                for remaining in room.values():
+                    remaining["inbox"].clear()
+            WAKE.notify_all()
             return 200, {}
         packets = body.get("packets", [])
         if not isinstance(packets, list) or len(packets) > 32 or any(
@@ -100,7 +136,7 @@ def exchange(route, body, client_ip="-"):
                 WAKE.notify_all()
         if route == "/lan/poll" and connected:
             deadline = time.monotonic() + POLL_HOLD
-            while not player["inbox"] and ROOMS.get(code) is room:
+            while not player["inbox"] and ROOMS.get(code) is room and len(room) == 2 and token in room:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
@@ -108,14 +144,51 @@ def exchange(route, body, client_ip="-"):
             if ROOMS.get(code) is not room:
                 return 410, {"error": "Phiên LAN đã kết thúc. Hãy kiểm tra relay rồi tạo phòng mới."}
             player["last"] = time.monotonic()
+        if token not in room:
+            return 403, {"error": "You left the room."}
+        peer = next((value for key, value in room.items() if key != token), None)
         inbox, player["inbox"] = newest_snapshots(player["inbox"]), []
-        return 200, {"connected": connected, "peerActive": peer_active, "packets": inbox}
+        return 200, {"connected": peer is not None, "peerActive": peer_active,
+                     "peerJoined": peer["joined"] if peer else None, "packets": inbox}
 
 
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.connection.settimeout(5)
+
+    def same_origin(self, origin):
+        if RELAY_ONLY or not origin:
+            return False
+        try:
+            parts = urlsplit(origin)
+        except ValueError:
+            return False
+        return parts.scheme in ("http", "https") and parts.netloc == self.headers.get("Host")
+
+    def end_headers(self):
+        # CORS cho MỌI response (kể cả send_error), để trình duyệt đọc được cả lỗi 4xx/5xx.
+        headers = getattr(self, "headers", None)
+        origin = headers.get("Origin") if headers else None
+        allow = allowed_origin(origin)
+        if allow:
+            self.send_header("Access-Control-Allow-Origin", allow)
+            if allow != "*":
+                self.send_header("Vary", "Origin")
+        elif origin and not self.same_origin(origin):
+            print(f"[CORS] Blocked origin {origin} (thêm vào ALLOWED_ORIGINS nếu đúng là game của bạn).", flush=True)
+        super().end_headers()
+
+    def do_OPTIONS(self):
+        if not allowed_origin(self.headers.get("Origin")):
+            self.send_error(403)
+            return
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "7200")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def respond(self, status, content, media_type):
         self.send_response(status)
@@ -129,8 +202,19 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == "/healthz":
+            ready = RELAY_ONLY or PAGE.is_file()
+            self.respond(200 if ready else 503, b"OK" if ready else b"Game build missing", "text/plain")
+            return
+        if RELAY_ONLY:
+            if path in ("/", "/index.html"):
+                self.respond(200, b"Ashfall co-op relay is running.", "text/plain; charset=utf-8")
+            else:
+                self.send_error(404)
+            return
         # RAVEN_COOP_AVATAR
-        asset_path = urlsplit(self.path).path
+        asset_path = path
         if asset_path in ("/assets/raven-coop.glb", "/assets/m416-red-dot.glb", "/assets/triple-t-coop.glb", "/assets/heroine-coop.glb"):
             asset = Path(__file__).resolve().parent / "assets" / Path(asset_path).name
             try:
@@ -145,11 +229,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(404)
             except (BrokenPipeError, ConnectionResetError):
                 pass
-            return
-        path = urlsplit(self.path).path
-        if path == "/healthz":
-            ready = PAGE.is_file()
-            self.respond(200 if ready else 503, b"OK" if ready else b"Game build missing", "text/plain")
             return
         if path not in ("/", "/index.html"):
             self.send_error(404)
@@ -166,6 +245,10 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):
+        origin = self.headers.get("Origin")
+        if origin and not allowed_origin(origin) and not self.same_origin(origin):
+            self.send_error(403)  # CORS chỉ chặn việc ĐỌC response; chặn luôn việc xử lý request từ origin lạ
+            return
         if self.path not in ("/lan/host", "/lan/join", "/lan/poll", "/lan/leave"):
             self.send_error(404)
             return
@@ -191,11 +274,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bind", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=os.environ.get("PORT", "8000"))
+    parser.add_argument("--relay-only", action="store_true",
+                        default=os.environ.get("RELAY_ONLY", "").lower() in ("1", "true", "yes"),
+                        help="chỉ relay /lan/*, không phục vụ game (dùng khi deploy Render)")
     args = parser.parse_args()
-    if not PAGE.is_file():
+    RELAY_ONLY = args.relay_only
+    if not RELAY_ONLY and not PAGE.is_file():
         parser.exit(1, f"Missing {PAGE}. Copy the current Ashfall build into dist/index.html.\n")
     with ThreadingHTTPServer((args.bind, args.port), Handler) as server:
-        print(f"Ashfall relay ready on {args.bind}:{args.port}. Open /?lan=1 for co-op.", flush=True)
+        mode = "relay-only" if RELAY_ONLY else "relay + game"
+        print(f"Ashfall {mode} ready on {args.bind}:{args.port}.", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

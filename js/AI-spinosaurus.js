@@ -75,19 +75,12 @@
     const summons = new Map();
     let summonKind = null, damageMultiplier = 1;
     const beamOn = 3.71, beamOff = 5.85;
+    const roarOn = 3.1, roarOff = 6.15;
     let state, action, cooldown, path, waypoint, repath, summon, afterRoar, halfHealth, halfHealthTriggered;
-    let attack, queuedAttack, attackCount, openingAttacks, lastBeam;
-    function restartAttackSequence() {
-      attackCount = 0;
-      openingAttacks = ["newBeam", "oldFire", "newFire"];
-      queuedAttack = null;
-      lastBeam = null;
-    }
-    function selectAttack(distance) {
+    let attack, queuedAttack, openingAttacks, deathRules;
+    function selectAttack() {
       if (openingAttacks.length) return openingAttacks[0];
-      if ((attackCount + 1) % 4 === 0) return "newBeam";
-      const nextBeam = lastBeam === "newBeam" ? "oldBeam" : "newBeam";
-      const choices = distance < 33 ? [nextBeam, "oldFire", "newFire"] : [nextBeam];
+      const choices = Object.keys(SPINO_ATTACKS);
       return choices[Math.floor(game.rng() * choices.length)];
     }
 
@@ -104,22 +97,32 @@
         }
         game.events.emit("enemy:hit", { enemy: this, pos: point, damage: amount });
         if (this.hp) return false;
-        this.alive = false;
-        hideEnergy();
-        state = "dying";
-        play("Death");
-        audio("stop");
-        updateMouth();
-        audio("deathV2");
-        game.events.emit("enemy:killed", { enemy: this, pos: this.pos, type: this.type });
-        return true;
+        summons.clear();
+        return finishDeathIfReady();
       },
     };
 
+    function finishDeathIfReady() {
+      if (state !== "move" || !enemy.alive || enemy.hp > 0) return false;
+      if (deathRules?.canDie && !deathRules.canDie()) return false;
+      enemy.alive = false;
+      hideEnergy();
+      state = "dying";
+      play("Death");
+      audio("stop");
+      updateMouth();
+      audio("deathV2");
+      deathRules?.onDeath?.();
+      game.events.emit("enemy:killed", { enemy, pos: enemy.pos, type: enemy.type });
+      return true;
+    }
+
     function isSummoning() { return state === "intro" || state === "summoning"; }
-    function invulnerable() { return isSummoning() || summons.size > 0; }
+    function invulnerable() {
+      return enemy.hp <= 0 || isSummoning() || summons.size > 0;
+    }
     function requestSummon(kind, onComplete) {
-      if (!enemy.alive || summonKind === kind || summons.has(kind)) return false;
+      if (!enemy.alive || enemy.hp <= 0 || summonKind === kind || summons.has(kind)) return false;
       summons.set(kind, onComplete);
       if (state === "move") beginNextSummon();
       return true;
@@ -184,7 +187,7 @@
       model.rotation.y += lt.MathUtils.clamp(turn, -2.4 * dt, 2.4 * dt);
       return Math.abs(turn) < .2;
     }
-    function damageInJet(dir, reach, radius, slope, damage, dt) {
+    function damageInJet(dir, reach, radius, slope, damage, dt, attackDuration) {
       game.woodAnkylos?.cone(mouth, dir, reach, radius, slope, damage * damageMultiplier * dt);
       offset.subVectors(target, mouth);
       const depth = offset.dot(dir);
@@ -192,7 +195,8 @@
       if (depth > 0 && depth <= reach &&
           distance * distance - depth * depth <= (radius + depth * slope) ** 2 &&
           !cast(mouth, offset.normalize(), distance)) {
-        (game.lan?.target(model.position) || game.player).damage(damage * damageMultiplier * dt, mouth);
+        const bonusRate = (game.runDifficulty?.enemyDamageBonus ?? 0) / attackDuration;
+        (game.lan?.target(model.position) || game.player).damage((damage * damageMultiplier + bonusRate) * dt, mouth);
         return true;
       }
       return false;
@@ -202,18 +206,18 @@
       const beamFx = currentBeam();
       if (length > .02) beamFx.fire(mouth, locked, length, hit, dt);
       else beamFx.hide();
-      damageInJet(locked, length, .82, 0, 48, dt);
+      damageInJet(locked, length, .82, 0, 48, dt, beamOff - beamOn);
     }
     function fireRoarLightning(dt) {
       let damaged = false;
-      const duration = action.time - 3.1;
+      const duration = action.time - roarOn;
       for (const arc of lightningArcs) {
         arc.direction.copy(direction).applyAxisAngle(up, arc.angle);
         const limit = Math.min(35, .8 + duration * 42) * SPINO_ATTACK_RANGE_SCALE * (arc.angle ? .84 : 1);
         const hit = cast(mouth, arc.direction, limit);
         const reach = hit?.dist ?? limit;
         arc.end.copy(mouth).addScaledVector(arc.direction, reach);
-        if (arc.canDamage && !damaged && damageInJet(arc.direction, reach, 1.3, .14, 34, dt)) damaged = true;
+        if (arc.canDamage && !damaged && damageInJet(arc.direction, reach, 1.3, .14, 34, dt, roarOff - roarOn)) damaged = true;
       }
       roarLightningFx.fan(mouth, lightningArcs, dt);
     }
@@ -222,12 +226,10 @@
       attack = kind;
       queuedAttack = null;
       if (openingAttacks[0] === kind) openingAttacks.shift();
-      attackCount++;
       state = next.state;
       play(next.clip);
       updateMouth();
       if (state === "beam") {
-        lastBeam = attack;
         audio("charge");
       } else {
         audio("roar", mouth, roarVariant);
@@ -262,7 +264,7 @@
         model.rotation.y = yaw;
         state = nextState;
         enemy.hp = hp;
-        enemy.alive = hp > 0;
+        enemy.alive = nextState !== "ready" && nextState !== "dying" && nextState !== "done";
         if (clip) {
           if (lanClip !== clip || lanSerial !== serial) play(clip);
           action.time = time;
@@ -282,15 +284,16 @@
         return enemy.alive && !invulnerable() ? { enemy: enemy, aimAt: out => hitboxes()[1].bone.getWorldPosition(out) } : null;
       },
       get status() {
-        if (isSummoning()) return " · Đang gọi viện";
-        if (state === "beam") return currentBeam().firing ? " · Đang bắn sét!" : action.time < beamOn ? " · Đang nạp sét!" : "";
+        if (isSummoning()) return " · Summoning reinforcements";
+        if (state === "beam") return currentBeam().firing ? " · Firing beam!" : action.time < beamOn ? " · Charging beam!" : "";
         return state === "lightning" ? " · Lightning burst!" : state === "fire" ? " · Fire breath!" : "";
       },
-      start(position, onSummon, health = 6000, onHalfHealth) {
+      start(position, onSummon, health = 6000, onHalfHealth, rules) {
         summons.clear();
         summonKind = null;
         damageMultiplier = 1;
         summon = onSummon;
+        deathRules = rules;
         halfHealth = onHalfHealth ? { hp: health / 2, onComplete: onHalfHealth } : null;
         halfHealthTriggered = false;
         model.position.copy(position);
@@ -301,7 +304,8 @@
         repath = waypoint = 0;
         path = [];
         attack = null;
-        restartAttackSequence();
+        openingAttacks = ["newBeam", "oldFire", "newFire", "oldBeam"];
+        queuedAttack = null;
         state = "intro";
         play("Roar");
         updateMouth();
@@ -325,6 +329,7 @@
       },
       update(dt) {
         if (state === "ready" || state === "done") return;
+        if (finishDeathIfReady()) return;
         const previous = action.time;
         activeRig.mixer.update(dt);
         const finished = action.time >= action.getClip().duration - .001;
@@ -340,7 +345,6 @@
           }
           if (finished) {
             const intro = state === "intro";
-            const forceBeam = intro || summonKind === "purple";
             const onComplete = intro ? summon : afterRoar;
             if (summonKind === "half") damageMultiplier = 1.25;
             summonKind = null;
@@ -348,9 +352,9 @@
             cooldown = 1;
             repath = 0;
             onComplete?.(model.position);
-            if (forceBeam) restartAttackSequence();
+            if (finishDeathIfReady()) return;
             if (!beginNextSummon()) {
-              if (openingAttacks[0] === "newBeam") beginAttack("newBeam");
+              if (intro) beginAttack("newBeam");
               else play("Idle");
             }
           }
@@ -391,7 +395,7 @@
             hideEnergy();
           }
         } else if (state === "fire" || state === "lightning") {
-          if (action.time >= 3.1 && action.time < 6.15) {
+          if (action.time >= roarOn && action.time < roarOff) {
             direction.subVectors(target, mouth);
             direction.set(Math.sin(model.rotation.y), lt.MathUtils.clamp(direction.y / Math.max(6, direction.length()), -.7, .2),
               Math.cos(model.rotation.y)).normalize();
@@ -400,12 +404,12 @@
             } else {
               const limit = 35 * SPINO_ATTACK_RANGE_SCALE;
               const hit = cast(mouth, direction, limit);
-              const reach = Math.min(hit?.dist ?? limit, (.8 + (action.time - 3.1) * 36) * SPINO_ATTACK_RANGE_SCALE);
+              const reach = Math.min(hit?.dist ?? limit, (.8 + (action.time - roarOn) * 36) * SPINO_ATTACK_RANGE_SCALE);
               game.fx?.flameJet?.(mouth, direction, { dt, reach, red: true, scale: 1.75, slope: .38,
                 hit: hit && reach >= hit.dist - .01 ? hit.point : null, normal: hit?.normal });
-              damageInJet(direction, reach, 1.3, .38, 34, dt);
+              damageInJet(direction, reach, 1.3, .38, 34, dt, roarOff - roarOn);
             }
-          } else if (state === "lightning" && previous < 6.15 && action.time >= 6.15) roarLightningFx.hide();
+          } else if (state === "lightning" && previous < roarOff && action.time >= roarOff) roarLightningFx.hide();
         }
         if (state !== "move") {
           if (finished) {
@@ -413,6 +417,7 @@
             state = "move";
             cooldown = 2.4;
             repath = 0;
+            if (finishDeathIfReady()) return;
             if (!beginNextSummon()) play("Idle");
           }
           return;
@@ -424,7 +429,7 @@
         direction.subVectors(target, mouth);
         const clear = !cast(mouth, direction.clone().normalize(), direction.length());
         if (cooldown <= 0 && aimed) {
-          queuedAttack ||= selectAttack(distance);
+          queuedAttack ||= selectAttack();
           const next = SPINO_ATTACKS[queuedAttack];
           if (next.state === "beam" || (distance < next.range && clear)) {
             beginAttack(queuedAttack);

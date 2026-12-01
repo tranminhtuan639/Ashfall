@@ -1,15 +1,8 @@
   // Nhân vật nữ mới (Mixamo): model + 8 animation trong assets/heroine-coop.glb.
-  // Cùng giao diện trả về như createRavenCoopAvatar: { root, update, rifle }.
+  // The co-op avatar exposes its root, animation update, and rifle.
   let heroineAvatarBuffer;
   async function createHeroineCoopAvatar() {
-    heroineAvatarBuffer ||= fetch("./assets/heroine-coop.glb").then(response => {
-      if (!response.ok) throw new Error("Heroine avatar asset unavailable");
-      return response.arrayBuffer();
-    }).catch(error => {
-      heroineAvatarBuffer = null;
-      throw error;
-    });
-    const buffer = await heroineAvatarBuffer;
+    const buffer = heroineAvatarBuffer ??= assetBytes(/*@inline:assets/heroine-coop.glb*/ null);
     const header = new DataView(buffer);
     if (header.getUint32(0, true) !== 0x46546c67 || header.getUint32(4, true) !== 2) {
       throw new Error("Invalid heroine GLB");
@@ -144,22 +137,19 @@
     const hand = rig.getObjectByName("mixamorig:RightHand");
     const palm = rig.getObjectByName("mixamorig:RightHandMiddle1");
     if (hand && palm) {
-      const dark = new lt.MeshStandardMaterial({ color: 0x20262b, roughness: .55, metalness: .5 });
-      const gun = new lt.Group();
-      const body = new lt.Mesh(new lt.BoxGeometry(.07, .09, .78), dark);
-      body.position.set(0, 0, .22);
-      const barrel = new lt.Mesh(new lt.CylinderGeometry(.014, .014, .38, 8), dark);
-      barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, .015, .68);
-      const magazine = new lt.Mesh(new lt.BoxGeometry(.05, .17, .08), dark);
-      magazine.position.set(0, -.12, .18);
-      gun.add(body, barrel, magazine);
-      gun.scale.setScalar(.85);
-      gun.position.set(0, .043, -.05); // tay cầm nằm tại gốc của rifle
+      // UPDATE_V2: model M416 thật (tách từ súng của Raven, assets/m416-ice.glb).
+      // Nếu tải lỗi thì dùng khẩu dựng bằng khối làm dự phòng.
+      const gun = await loadHeroineM416().catch(error => {
+        console.warn("[Ashfall co-op] M416 model unavailable, using fallback", error);
+        const fallback = buildHeroineM416();
+        fallback.position.set(0, .043, -.05);
+        return fallback;
+      });
       rifle.add(gun);
-      // Bone ở đơn vị cm * 0.01 của armature -> bù lại để súng ra đúng mét.
-      rifle.scale.setScalar(1 / (.01 * scale));
       hand.add(rifle);
+      // Bù tỉ lệ của bone (armature Mixamo thường là cm * 0.01) để súng ra đúng kích thước mét.
+      rig.updateMatrixWorld(true);
+      rifle.scale.setScalar(1 / hand.getWorldScale(new lt.Vector3()).x);
       // Ở tư thế đứng yên, xoay súng để nòng chĩa về phía trước (-Z) và đặt tại lòng bàn tay.
       const handRotation = hand.getWorldQuaternion(new lt.Quaternion());
       rifle.quaternion.copy(handRotation.invert()).multiply(new lt.Quaternion(0, 1, 0, 0));
@@ -187,4 +177,122 @@
       root.rotation.y = state.yaw;
     }
     return { root, update, rifle };
+  }
+
+  // UPDATE_V2: M416 Băng cho model nữ (đồng đội nhìn thấy). Trục súng: +Z là nòng, +Y hướng lên,
+  // gốc toạ độ nằm ở tay cầm. Màu băng sáng + kim loại tối để dễ nhận ra trong đấu trường.
+  function buildHeroineM416() {
+    const gun = new lt.Group();
+    gun.name = "HeroineM416";
+    const metal = new lt.MeshStandardMaterial({ color: 0x2b3238, roughness: .42, metalness: .75 });
+    const polymer = new lt.MeshStandardMaterial({ color: 0x1b1f23, roughness: .8, metalness: .1 });
+    const ice = new lt.MeshStandardMaterial({
+      color: 0x9fdcf2, emissive: 0x1f6f8f, emissiveIntensity: .45, roughness: .28, metalness: .2,
+    });
+    const glow = new lt.MeshBasicMaterial({ color: 0xff3825, toneMapped: false });
+    const part = (geometry, material, x, y, z, rx = 0) => {
+      const mesh = new lt.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.rotation.x = rx;
+      mesh.castShadow = true;
+      gun.add(mesh);
+      return mesh;
+    };
+    const box = (w, h, d) => new lt.BoxGeometry(w, h, d);
+    const tube = (r, len, seg = 12) => new lt.CylinderGeometry(r, r, len, seg);
+    // thân trên / dưới
+    part(box(.058, .062, .34), metal, 0, .05, .06);
+    part(box(.054, .05, .2), metal, 0, .005, .02);
+    // ray Picatinny + ống ngắm red dot
+    part(box(.03, .012, .36), polymer, 0, .088, .08);
+    part(box(.05, .05, .07), metal, 0, .12, .04);
+    part(tube(.022, .05, 16), polymer, 0, .125, .04, Math.PI / 2);
+    part(new lt.CircleGeometry(.006, 12), glow, 0, .125, .066);
+    // ốp lót tay băng + nòng + loa che lửa
+    part(box(.066, .066, .26), ice, 0, .045, .36);
+    part(tube(.011, .2), metal, 0, .05, .58, Math.PI / 2);
+    part(tube(.016, .06), polymer, 0, .05, .7, Math.PI / 2);
+    // băng đạn cong, tay cầm, cò
+    const mag = part(box(.036, .17, .07), ice, 0, -.08, .13);
+    mag.rotation.x = -.22;
+    const grip = part(box(.036, .11, .05), polymer, 0, -.045, -.04);
+    grip.rotation.x = .28;
+    part(box(.012, .03, .04), metal, 0, -.02, .03);
+    // ống báng + báng băng
+    part(tube(.014, .16), metal, 0, .05, -.17, Math.PI / 2);
+    part(box(.05, .1, .13), ice, 0, .03, -.3);
+    part(box(.054, .11, .02), polymer, 0, .028, -.37);
+    return gun;
+  }
+
+  // UPDATE_V2: tải M416 thật cho model nữ. Trong file GLB nòng súng hướng +X, +Y hướng lên;
+  // đổi sang quy ước của rifle (+Z là nòng, gốc ở tay cầm) và thu về chiều dài ~0.88 m.
+  let heroineM416Data;
+  async function loadHeroineM416() {
+    heroineM416Data ||= (async () => {
+      const buffer = assetBytes(/*@inline:assets/m416-ice.glb*/ null);
+      const view = new DataView(buffer);
+      if (view.getUint32(0, true) !== 0x46546c67) throw new Error("Invalid M416 GLB");
+      const jsonSize = view.getUint32(12, true);
+      const data = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jsonSize)));
+      const binary = 20 + jsonSize + 8;
+      const types = { 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
+      const sizes = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+      const accessor = index => {
+        const a = data.accessors[index], v = data.bufferViews[a.bufferView];
+        const Type = types[a.componentType];
+        return new Type(buffer.slice(binary + v.byteOffset, binary + v.byteOffset + v.byteLength), 0, a.count * sizes[a.type]);
+      };
+      const textures = await Promise.all(data.textures.map(async texture => {
+        const image = data.images[texture.source], v = data.bufferViews[image.bufferView];
+        const bitmap = await createImageBitmap(new Blob([new Uint8Array(buffer, binary + v.byteOffset, v.byteLength)],
+          { type: image.mimeType }));
+        const map = new lt.Texture(bitmap);
+        map.flipY = false;
+        map.wrapS = map.wrapT = lt.RepeatWrapping;
+        map.anisotropy = 4;
+        map.needsUpdate = true;
+        return map;
+      }));
+      const materials = data.materials.map(m => {
+        const pbr = m.pbrMetallicRoughness || {};
+        const map = textures[pbr.baseColorTexture?.index];
+        if (map) map.colorSpace = lt.SRGBColorSpace;
+        const mr = textures[pbr.metallicRoughnessTexture?.index];
+        return new lt.MeshStandardMaterial({
+          map, normalMap: textures[m.normalTexture?.index], roughnessMap: mr, metalnessMap: mr,
+          roughness: 1, metalness: 1, side: m.doubleSided ? lt.DoubleSide : lt.FrontSide,
+        });
+      });
+      const meshes = data.nodes.filter(node => node.mesh != null).map(node => {
+        const primitive = data.meshes[node.mesh].primitives[0];
+        const geometry = new lt.BufferGeometry();
+        geometry.setAttribute("position", new lt.BufferAttribute(accessor(primitive.attributes.POSITION), 3));
+        geometry.setAttribute("normal", new lt.BufferAttribute(accessor(primitive.attributes.NORMAL), 3));
+        geometry.setAttribute("uv", new lt.BufferAttribute(accessor(primitive.attributes.TEXCOORD_0), 2));
+        if (primitive.indices != null) geometry.setIndex(new lt.BufferAttribute(accessor(primitive.indices), 1));
+        return { name: node.name, geometry, material: materials[primitive.material] };
+      });
+      return meshes;
+    })().catch(error => {
+      heroineM416Data = null;
+      throw error;
+    });
+    const parts = await heroineM416Data;
+    const gun = new lt.Group();
+    gun.name = "HeroineM416";
+    const model = new lt.Group();
+    for (const part of parts) {
+      const mesh = new lt.Mesh(part.geometry, part.material);
+      mesh.name = part.name;
+      mesh.castShadow = true;
+      model.add(mesh);
+    }
+    model.rotation.y = -Math.PI / 2; // +X (nòng) -> +Z
+    model.scale.setScalar(.74);
+    // Điểm tay cầm trong toạ độ của file GLB -> đưa về gốc rifle.
+    const grip = new lt.Vector3(-.1, .1, 0).applyEuler(model.rotation).multiplyScalar(.74);
+    model.position.copy(grip).negate();
+    gun.add(model);
+    return gun;
   }
