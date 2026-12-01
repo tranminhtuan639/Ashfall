@@ -46,6 +46,9 @@
     const normalSize = 13;
     let purple = false, yellow = false, giant = false;
     let lightning;
+    const fires = {};   // lửa thể tích (tạo lười): fires.red = Gigan thường (cam), fires.purple = Gigan tím
+    const hideBreath = () => { lightning?.hide(); fires.red?.hide(); fires.purple?.hide(); };   // ngừng phun (đuôi lửa trôi nốt)
+    const killBreath = () => { lightning?.hide(); fires.red?.kill(); fires.purple?.kill(); };   // tắt hẳn ngay
     const emitAudio = (event, data) => {
       if (!reinforcement) game.events.emit(event, data);
     };
@@ -76,7 +79,7 @@
     flame.frustumCulled = false;
     game.events.on("player:dead", () => {
       flame.visible = false;
-      lightning?.hide();
+      killBreath();
       emitAudio("giga:reset");
     });
     flame.instanceMatrix.setUsage(lt.DynamicDrawUsage);
@@ -91,6 +94,30 @@
     const flameScale = 1.6;          // kích thước hạt lửa (hiệu ứng hình ảnh)
     const hitWidth = 1.2;            // độ rộng vùng gây sát thương ngay tại miệng (m)
     const lightningCone = { slope: coneSlope, width: hitWidth };   // để hiệu ứng sét vàng khớp đúng vùng sát thương
+    // ---- LỬA GIGAN THƯỜNG (cam) + TÍM: dùng bộ lửa thể tích của Spino (createSpinoFireFx trong AJ-spino-beam.js) ----
+    // Thân lửa = 3 lớp ống shader (lõi trắng-vàng / thân cam / quầng đỏ) loe đúng theo nón sát thương, đầu lửa lao ra theo frontSpeed,
+    // kèm hạt lobe + tàn lửa + tia lửa + khói đen + heat haze + 3 đèn động nhấp nháy + lửa tràn mặt đất ở điểm chạm + rung camera nhẹ.
+    // Gigan vàng KHÔNG dùng cái này (vẫn là GIGA LIGHTNING). Chỉnh độ lớn / độ mạnh ở đây:
+    const GIGA_FIRE = {
+      spread: 2.1 * coneSlope / .38,   // độ loe thân lửa; 2.1 là giá trị của Spino ứng với slope .38 => tự khớp coneSlope của Gigan
+      frontSpeed: 36,                  // m/s đầu lửa lao ra — PHẢI khớp "reach = .8 + elapsed * 36" trong breathe()
+      startFront: .8,                  // m: độ dài ngọn lửa ngay lúc bắt đầu phun
+      ramp: .45,                       // s: bùng dần từ yếu/hẹp lên đủ mạnh (nhỏ = phụt mạnh ngay)
+      tail: 1,                         // s: sau khi ngừng phun, ngọn lửa còn trôi đi bao lâu
+      intensity: 1.2,                  // độ sáng thân lửa + sprite
+      heat: 1.05,                      // độ "nóng" (lõi trắng-vàng nhiều hơn khi tăng)
+      coreK: .7,                       // độ sáng lõi trắng nóng (thấp = bớt giống tia laser)
+      burst: .3, ignite: .8,           // độ lớn phát nổ lửa + quả cầu lửa ở miệng lúc phụt
+      ring: false,                     // vòng xung kích lúc phụt (tím sẽ bật riêng bên dưới)
+      shake: 0, kick: 0,               // rung camera khi phun / giật lúc phụt: đã TẮT (đặt số > 0 để bật lại)
+      splash: false,                   // false = lửa chạm tường/đất KHÔNG tràn ra (không thảm lửa, vết cháy, đám cháy); true = bật lại
+      outer: false,                    // false = tắt lớp quầng ngoài cùng (mây nón) của thân lửa; true = bật lại
+      strobe: 1, light: 1,             // đèn môi trường nháy + đèn động theo ngọn lửa (0 = tắt)
+      groundFire: true, scorch: true,  // đám cháy + vết cháy xém ở điểm chạm (lửa tím không để đám cháy)
+    };
+    const fireSize = { normal: 1.5, giant: 2.6 };   // nhân kích thước cầu lửa miệng / thảm lửa chỗ chạm (Gigan khổng lồ to gấp đôi)
+    const makeFire = kind => createSpinoFireFx(game, false, true, kind,   // replica = true: chỉ vẽ trên máy này, không phát khung LAN (giống flameJet cũ)
+      kind === "purple" ? { ...GIGA_FIRE, ring: true, ignite: 1, burst: 1 } : GIGA_FIRE);
     const forward = new W(), origin = new W(), aim = new W(), delta = new W();
     const side = new W(), up = new W(), point = new W(), target = new W();
     const facing = new W();
@@ -151,7 +178,7 @@
       lanSerial++;
       activeRig.mixer.stopAllAction();
       activeRig = name === "Bite" ? biteRig : name === "Walk" ? walkRig : legacy;
-      lightning?.hide();
+      hideBreath();
       rig.visible = activeRig === legacy;
       biteRig.rig.visible = activeRig === biteRig;
       walkRig.rig.visible = activeRig === walkRig;
@@ -196,33 +223,44 @@
           lightning.fire(origin, forward, reach, shot && reach >= length - .01 ? shot : null, dt, lightningCone);
         }
       } else {
-        flame.visible = true;
-        const jet = game.fx?.flameJet;
-        if (jet) {
-          // AAA flame: rendered by the FX particle engine (lobes + glow + embers + smoke + light).
+        flame.visible = true;   // giữ cờ "burning" cho code khác đọc
+        if (purple && giant && typeof createSpinoFireFx === "function") {   // lửa mới CHỈ cho Gigan tím khổng lồ; còn lại giữ hiệu ứng cũ (nhánh else)
+          // Lửa thể tích kiểu Spino. flame (InstancedMesh cũ) không vẽ gì nữa.
           flame.count = 0;
-          const blocked = shot && length < limit - .2 && reach >= length - .01;
-          jet(origin, forward, {
-            dt, reach, slope: coneSlope, scale: flameScale, purple,
-            hit: blocked ? point.copy(origin).addScaledVector(forward, length) : null,
-            normal: shot?.normal,
+          const kind = purple ? "purple" : "red";
+          const fx = fires[kind] ||= makeFire(kind);
+          fx.tune({ big: giant ? fireSize.giant : fireSize.normal });
+          const blocked = shot && length < limit - .2;   // bị tường / vật cản chặn trước tầm tối đa
+          fx.fire(origin, forward, length,
+            blocked ? { point: point.copy(origin).addScaledVector(forward, length), normal: shot.normal } : null, dt);
+        } else {
+          const jet = game.fx?.flameJet;
+          if (jet) {
+            // AAA flame: rendered by the FX particle engine (lobes + glow + embers + smoke + light).
+            flame.count = 0;
+            const blocked = shot && length < limit - .2 && reach >= length - .01;
+            jet(origin, forward, {
+              dt, reach, slope: coneSlope, scale: flameScale, purple,
+              hit: blocked ? point.copy(origin).addScaledVector(forward, length) : null,
+              normal: shot?.normal,
+            });
+          } else particles.forEach((p, index) => {
+            const t = (p.phase + elapsed * 2.2) % 1;
+            const distance = t * reach;
+            const width = distance * coneSlope;
+            point.copy(origin).addScaledVector(forward, distance)
+              .addScaledVector(side, p.x * width).addScaledVector(up, p.y * width);
+            const radius = (.13 + .49 * t) * (1 - .3 * t * t);
+            matrix.makeScale(radius, radius, radius).setPosition(point);
+            flame.setMatrixAt(index, matrix);
+            if (purple) color.setRGB(.65 + .35 * (1 - t), .15 + .45 * (1 - t), 1);
+            else color.setRGB(1, .1 + .78 * (1 - t), .025 + .24 * (1 - t) ** 3);
+            flame.setColorAt(index, color);
           });
-        } else particles.forEach((p, index) => {
-          const t = (p.phase + elapsed * 2.2) % 1;
-          const distance = t * reach;
-          const width = distance * coneSlope;
-          point.copy(origin).addScaledVector(forward, distance)
-            .addScaledVector(side, p.x * width).addScaledVector(up, p.y * width);
-          const radius = (.13 + .49 * t) * (1 - .3 * t * t);
-          matrix.makeScale(radius, radius, radius).setPosition(point);
-          flame.setMatrixAt(index, matrix);
-          if (purple) color.setRGB(.65 + .35 * (1 - t), .15 + .45 * (1 - t), 1);
-          else color.setRGB(1, .1 + .78 * (1 - t), .025 + .24 * (1 - t) ** 3);
-          flame.setColorAt(index, color);
-        });
-        if (!jet) {
-          flame.instanceMatrix.needsUpdate = true;
-          flame.instanceColor.needsUpdate = true;
+          if (!jet) {
+            flame.instanceMatrix.needsUpdate = true;
+            flame.instanceColor.needsUpdate = true;
+          }
         }
       }
 
@@ -263,7 +301,7 @@
       activeRig.mixer.stopAllAction();
       state = "ready";
       purple = yellow = giant = false;
-      lightning?.hide();
+      killBreath();
       emitAudio("giga:reset");
     }
     reset();
@@ -395,7 +433,7 @@
             breathe(dt, bonusRate * dt);
           }
           else {
-            lightning?.hide();
+            hideBreath();
             if (!yellow) emitAudio("giga:breath", { active: false });
           }
           if (action.time >= action.getClip().duration - .001) {

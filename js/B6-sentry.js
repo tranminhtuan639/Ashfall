@@ -7,7 +7,7 @@
     const sentries = [];
     const companions = createWoodAnkyloCompanions(game);
     const range = 27;
-    const damage = 7;
+    const damage = 14;
     const interval = .2;
     const secondShotDelay = .055;
     const scale = 1.15 * 1.2 * 1.0;

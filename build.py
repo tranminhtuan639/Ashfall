@@ -74,6 +74,8 @@ if "/*@inline:" in js:
     raise ValueError("Invalid inline asset marker")
 
 html = read("index.template.html").replace("{{CSS}}", read("css/ui.css")).replace("{{JS}}", js)
+banner = base64.b64encode((root / "banner/ashfall-banner.png").read_bytes()).decode("ascii")
+html = html.replace("{{BOOT_BANNER}}", banner)
 html = re.sub(
     r"\{\{FONT:(barlow-condensed-\d+\.woff2)\}\}",
     lambda match: base64.b64encode((root / "assets/fonts" / match[1]).read_bytes()).decode("ascii"),

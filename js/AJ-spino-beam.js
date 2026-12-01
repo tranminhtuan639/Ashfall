@@ -59,6 +59,166 @@
     float ridge(vec3 p){ return 1. - abs(2. * vnoise(p) - 1.); }   // nếp gấp nhiễu -> đường gân điện mảnh
   `;
 
+  // ==========================================================================
+  //  SPINO FIRE BREATH — lửa/plasma thể tích cho beam TÍM và phun lửa ĐỎ của Spinosaurus (beam vàng + quạt sét giữ hiệu ứng cũ)
+  //
+  //  API giữ nguyên: charge / fire / fan / hide / firing + khung LAN [yellow, boltsOnly, kind, ...],
+  //  chỉ khác boltsOnly = "fire" (beam tím) / "redfire" (phun lửa đỏ) để máy replica dựng đúng hiệu ứng này (xem dispatch ở đầu createSpinoBeamFx).
+  //  Logic (hướng khoá, độ dài raycast, sát thương, âm thanh) vẫn nằm trong AI-spinosaurus.js.
+  //
+  //  Cách dựng cho "nặng, lực, thật":
+  //    • thân lửa = 3 lớp ống shader (lõi trắng-vàng / thân cam / quầng đỏ) dùng chung 1 hàm màu theo NHIỆT ĐỘ
+  //      (đen-đỏ -> đỏ cam -> cam -> vàng -> trắng ngả vàng), loe ra theo khoảng cách, nhiễu bị cuốn ra xa
+  //      miệng + xoáy rối, mép bị xói thành lưỡi lửa, càng xa càng nguội và rối
+  //    • ĐẦU ngọn lửa lao ra với tốc độ frontSpeed (không bật tức thì như tia sét), tắt thì đuôi lửa tách khỏi miệng
+  //    • quả cầu lửa ở miệng + vòng xung kích lúc phụt; điểm chạm: thảm lửa tràn mặt đất + 2 cầu lửa cuộn bốc lên
+  //    • hạt (lobe flipbook, tàn lửa, tia lửa, khói đen, bụi) + heat haze + đèn động do game.fx.fireBreath /
+  //      fireCharge / fireBurst / fireSplash (90-fx-gameplay.js) lo
+  //  Đổi màu / độ lớn / độ sáng ở SPINO_FIRE bên dưới. enabled = false => quay về tia sét cũ.
+  // ==========================================================================
+  const SPINO_FIRE = {
+    enabled: true,         // false = beam tím dùng lại tia sét cũ (SPINO_BEAM)
+    tail: .32,             // s: sau khi ngừng phun, ngọn lửa còn trôi đi bao lâu (0 = tắt ngay)
+    strobe: 1,             // đèn môi trường nháy theo nhịp lửa (0 = tắt)
+    light: 1,              // đèn động đi theo ngọn lửa + chớp đèn lúc phụt (0 = tắt hẳn mọi đèn của hiệu ứng)
+    startFront: 6,         // m: độ dài ngọn lửa ngay khi bắt đầu phun
+    ramp: .01,             // s: thời gian lửa bùng dần từ yếu/hẹp lên đủ mạnh/rộng (≈0 = bật tức thì như tia)
+    ring: true,            // vòng xung kích lúc phụt
+    ignite: 1,             // độ chói/to của quả cầu lửa lúc phụt
+    burst: 1,              // độ lớn phát nổ lửa lúc phụt
+    coreK: 1,              // độ sáng lõi trắng nóng (thấp = bớt giống tia laser)
+    groundFire: true,      // để lại đám cháy trên mặt đất ở điểm chạm (chỉ lửa đỏ)
+    scorch: true,          // vết cháy xém ở điểm chạm
+    // Beam TÍM (newBeam): thân hẹp như tia, lửa/plasma màu tím
+    purple: { spread: 1,   intensity: 1, heat: 1, frontSpeed: 130, shake: .05, kick: .13 },
+    // Phun lửa ĐỎ (oldFire, anim "Roar"): loe theo hình nón sát thương (bán kính 1.3 + .38*m), đầu lửa lao ra theo tốc độ AI
+    red:    { spread: 2.1, intensity: 1, heat: 1, frontSpeed: 22, startFront: 1.5, ramp: .9, ring: false, ignite: .3, burst: .45, coreK: .45, tail: .8,
+            shake: 0, kick: 0, strobe: 1, light: 1 },   // phun TỪ TỪ: đầu lửa mọc 22 m/s, bùng dần trong .9s, không vòng xung kích; không rung camera, giữ đèn nháy
+  };
+
+  const SPINO_FIRE_GLSL = (() => {
+    // Màu theo nhiệt độ T (0..~1.6): đen-đỏ -> đỏ cam -> cam -> vàng -> trắng ngả vàng. Giá trị > 1 để bloom bắt sáng.
+    const ramp = `
+      vec3 sfRamp(float T, float pal){
+        T = max(T, 0.);
+        vec3 c = mix(vec3(0.), vec3(.40, .02, .0), smoothstep(.03, .24, T));
+        c = mix(c, vec3(.95, .17, .012), smoothstep(.2, .48, T));
+        c = mix(c, vec3(1., .46, .05), smoothstep(.44, .76, T));
+        c = mix(c, vec3(1., .78, .26), smoothstep(.7, 1.08, T));
+        c = mix(c, vec3(1., .95, .78), smoothstep(1.05, 1.65, T));
+        vec3 q = mix(vec3(0.), vec3(.20, .02, .42), smoothstep(.03, .24, T));       // bảng màu tím: đen-tím -> tím điện -> tím sáng -> trắng ngả tím
+        q = mix(q, vec3(.48, .09, .95), smoothstep(.2, .48, T));
+        q = mix(q, vec3(.72, .32, 1.), smoothstep(.44, .76, T));
+        q = mix(q, vec3(.84, .56, 1.), smoothstep(.7, 1.08, T));
+        q = mix(q, vec3(.96, .86, 1.), smoothstep(1.2, 2.1, T));
+        return mix(c, q, pal) * (.18 + 1.55 * T);
+      }`;
+    const tubeVS = `
+      uniform float uTime, uLen, uFront, uR0, uSlope, uRadK, uWob;
+      varying vec3 vN, vV; varying float vM, vR, vDc; varying vec2 vCs;
+      void main(){
+        float along = position.y + .5, m = along * uLen;
+        float ang = atan(position.z, position.x);
+        float open = mix(.3, 1., smoothstep(0., 2.2, m));
+        float head = sqrt(clamp((uFront - m) / 3.5, 0., 1.));            // đầu ngọn lửa tròn, đang lao ra
+        float tw = smoothstep(0., 10., m);
+        float wob = 1. + uWob * tw * (sin(m * .9 - uTime * 31. + ang * 2.) * .4 + sin(m * 2.3 + uTime * 47. - ang * 3.) * .25 + sin(m * .33 - uTime * 9. + ang) * .55);   // cuộn phồng + rung
+        float pulse = 1. + .09 * sin(m * .55 - uTime * 26.);             // sóng áp suất chạy dọc thân
+        float r = (uR0 + m * uSlope) * uRadK * open * wob * pulse * head;
+        vec3 p = vec3(position.x * r, position.y, position.z * r);
+        vec4 wp = modelMatrix * vec4(p, 1.);
+        vN = normalize(normalMatrix * normal);
+        vV = normalize(cameraPosition - wp.xyz);
+        vM = m; vR = r; vDc = length(cameraPosition - wp.xyz); vCs = normalize(position.xz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`;
+    const tubeFS = (noise) => `
+      uniform float uTime, uLen, uInt, uFlick, uEnd, uFront, uCut, uHeat, uRim, uErode, uStretch, uSwirl, uPal;
+      varying vec3 vN, vV; varying float vM, vR, vDc; varying vec2 vCs;
+      ${noise}
+      ${ramp}
+      void main(){
+        float nv = abs(dot(normalize(vN), normalize(vV)));
+        float dens = pow(nv, uRim);                                      // độ dày ống: 1 ở giữa, 0 ở mép
+        float t = uTime, m = vM;
+        float turb = smoothstep(0., 14., m);                             // càng xa miệng càng rối
+        float sw = uSwirl * m * .11 + t * 1.7;                           // xoáy: quay miền nhiễu theo khoảng cách
+        vec2 q = vec2(vCs.x * cos(sw) - vCs.y * sin(sw), vCs.x * sin(sw) + vCs.y * cos(sw));
+        float adv = m * uStretch - t * 17.;                              // nhiễu bị cuốn ra xa miệng
+        float rs = vR * .5 + .6;                                         // kích thước nhiễu theo bán kính thật (ống to -> cuộn to)
+        float n1 = fbm(vec3(q * rs * 1.1, adv));
+        float n2 = fbm(vec3(q * rs * 2.6 + 4.1, adv * 2.1 + 9.3));
+        float n3 = vnoise(vec3(q * rs * 5.5, adv * 4. - t * 30.));
+        float cool = exp(-m * .05);                                      // nguội dần theo khoảng cách
+        float T = dens * (.3 + 1.0 * cool) * (.28 + 1.5 * n1);           // tương phản cao: có chỗ lửa đặc, có chỗ thưa
+        T += ((n2 - .5) * 1.0 * turb + (n3 - .5) * .32) * (.25 + dens);
+        T *= uHeat;
+        T -= (1. - dens) * (.28 + uErode * (.12 + .7 * turb) * (.2 + 1.2 * n2));   // mép bị xói thành lưỡi lửa
+        T *= 1. + 1.4 * exp(-m * .6);                                    // chói ở miệng
+        T *= mix(1., .62, smoothstep(.45, 1., m / max(uLen, 1.)));        // đuôi nguội ngả đỏ
+        float a = smoothstep(.02, .24, T);
+        float fade = smoothstep(0., 1.2, m) * smoothstep(uCut, uCut + 5., m)
+                   * (1. - uEnd * smoothstep(uLen - 5., uLen, m))
+                   * smoothstep(1.5, 9., vDc);                           // camera nằm trong ngọn lửa: mặt ống mờ đi, để hạt thể tích lo
+        gl_FragColor = vec4(sfRamp(T, uPal) * a * uInt * fade * uFlick, 1.);
+      }`;
+    // sprite lửa: mode 0 = cầu lửa cuộn bốc lên (hướng camera) · mode 1 = thảm lửa tràn toả ra trên mặt phẳng
+    const spriteFS = (noise) => `
+      varying vec2 vUv; uniform float uTime, uInt, uMode, uHeat, uSeed, uPal;
+      ${noise}
+      ${ramp}
+      void main(){
+        vec2 p = (vUv - .5) * 2.; float d = length(p);
+        if (d > 1.) discard;
+        float t = uTime, T;
+        if (uMode < .5) {
+          vec2 q = p; q.y -= t * 1.5;
+          float n1 = fbm(vec3(q * 2.1, t * 1.1 + uSeed));
+          float n2 = fbm(vec3(q * 4.6 + 3.3, t * 2.4 + uSeed * 2.));
+          float dw = d + (n2 - .5) * .32;                              // viền gồ ghề, không tròn đều
+          float body = pow(max(1. - dw, 0.), 1.25);
+          T = body * (.75 + 1.1 * n1) + (n2 - .5) * .45 - dw * dw * .45;
+          T *= 1.25;
+        } else {
+          float flow = d * 3.2 - t * 2.4;
+          float a = atan(p.y, p.x);
+          float n1 = fbm(vec3(cos(a) * 1.6 + p.x * 1.4, sin(a) * 1.6 + p.y * 1.4, flow));
+          float n2 = fbm(vec3(p * 5.5, flow * 1.7 + 7.));
+          T = (1. - d) * (.6 + 1.0 * n1) + (n2 - .5) * .45 - d * .3;
+          T *= 1.1;
+        }
+        T *= uHeat;
+        gl_FragColor = vec4(sfRamp(T, uPal) * smoothstep(0., .2, T) * uInt, 1.);
+      }`;
+    const flareFS = `
+      varying vec2 vUv; uniform vec3 uCol; uniform float uInt;
+      void main(){ vec2 p = (vUv - .5) * 2.; float d = length(p);
+        float cr = pow(max(1. - d, 0.), 2.6), hl = exp(-d * d * 3.2) * .5 * (1. - smoothstep(.5, 1., d));
+        gl_FragColor = vec4(uCol * uInt * (cr * 1.5 + hl), 1.); }`;
+    const ringFS = (noise) => `
+      varying vec2 vUv; uniform vec3 uCol; uniform float uInt, uR, uW, uTime;
+      ${noise}
+      void main(){ vec2 p = (vUv - .5) * 2.; float d = length(p); if (d > 1.) discard;
+        float a = atan(p.y, p.x);
+        float j = .45 + .9 * vnoise(vec3(cos(a) * 2.6, sin(a) * 2.6, uTime * 5. + uR * 9.));
+        float v = exp(-pow((d - uR) / uW, 2.)) * (1. - uR) * j;
+        gl_FragColor = vec4(uCol * uInt * v, 1.); }`;
+    // cầu lửa 3D (giai đoạn nạp): than hồng đang bùng lên
+    const ballFS = (noise) => `
+      uniform float uTime, uInt, uFlick, uHeat, uPal; varying vec3 vN, vV, vO;
+      ${noise}
+      ${ramp}
+      void main(){
+        float nv = abs(dot(normalize(vN), normalize(vV))); float rim = pow(1. - nv, 2.);
+        float n = fbm(vO * 2.2 + vec3(0., -uTime * 3.5, uTime * .8));
+        float n2 = fbm(vO * 5.2 + vec3(uTime * 2., -uTime * 5.5, 0.));
+        float T = (.25 + .95 * n + .4 * n2) * (.5 + .9 * pow(nv, 1.6)) + .22 * rim;
+        T *= uHeat;
+        gl_FragColor = vec4(sfRamp(T, uPal) * uInt * uFlick, 1.);
+      }`;
+    return { ramp, tubeVS, tubeFS, spriteFS, flareFS, ringFS, ballFS };
+  })();
+
   // --------------------------------------------------------------------------
   //  Thư viện nhỏ: RNG có seed, sét fractal, bộ ghi ribbon camera-facing.
   //  Gói trong 1 tên toàn cục duy nhất để không đụng tên của các file khác khi build.
@@ -177,6 +337,11 @@
   function createSpinoBeamFx(game, yellow = false, boltsOnly = false, replica = false) {
     // Gigan vàng có hiệu ứng riêng (GIGA LIGHTNING bên dưới); marker "giga" đi theo khung LAN nên replica cũng vào đây.
     if (boltsOnly === "giga") return createGigaLightningFx(game, replica);
+    // Lửa thể tích: "redfire" = phun lửa đỏ (oldFire) · "fire" hoặc (không vàng, không boltsOnly) = beam TÍM (newBeam).
+    // Beam VÀNG (yellow = true) và lớp sét thuần (boltsOnly = true: quạt sét "Roar New") giữ nguyên hiệu ứng cũ.
+    // Marker đi theo khung LAN nên máy replica cũng vào đúng hiệu ứng.
+    if (boltsOnly === "redfire") return createSpinoFireFx(game, false, replica, "red");
+    if (boltsOnly === "fire" || (SPINO_FIRE.enabled && !yellow && !boltsOnly)) return createSpinoFireFx(game, false, replica, "purple");
     const LIB = SPINO_BEAM_LIB, rand = LIB.rand, rr = LIB.rr;
     let lanId;
     const sync = frame => {
@@ -676,16 +841,13 @@
   // ==========================================================================
   //  GIGA LIGHTNING — "Thunder Breath": hiệu ứng sét RIÊNG của Giganotosaurus vàng
   //
-  //  Khác Spino (tia hẹp, bện lại về 1 điểm), sét của Gigan vàng là HƠI THỞ HÌNH NÓN:
-  //    • vùng sát thương của Gigan là hình nón (loe theo coneSlope), nên hiệu ứng cũng là nón:
-  //      người chơi nhìn vào là biết chỗ nào bị trúng
-  //    • "mây tích điện" hình nón: shader nhiễu + gân điện + sóng năng lượng chạy ra xa miệng
-  //    • 2 nhát sét trục chính (dày, trắng-vàng) từ miệng tới điểm chạm
-  //    • 3 sợi xoắn ốc LOE RA theo nón (Spino thì hội tụ vào trong)
-  //    • các cung sét bắn toả khắp thể tích nón, đổi chỗ mỗi ~0.12s; cung nào chạm đất thì
-  //      bị cắt tại mặt đất (raycast, chỉ chạy mỗi lần đổi khung) và bò sát mặt đất
-  //    • khoảnh khắc châm ngòi: chớp sáng, sóng xung kích, sét nan hoa
-  //    • điểm chạm: flare, đĩa năng lượng, sóng xung kích, sét bò + bật ngược, vết cháy
+  //  Gigan vàng bắn 3 TIA SÉT LỚN zigzag nằm trong hình nón sát thương:
+  //    • mỗi nhịp (~0.12s) cả 3 tia nhảy sang vị trí ngẫu nhiên khác trong nón (cách nhau ~120° quanh trục)
+  //    • zigzag nhiều đoạn: khung lớn ổn định trong nhịp, chi tiết nhỏ nhấp nháy ~26Hz
+  //    • tia chạm đất thì bị cắt tại đất (raycast, chỉ chạy mỗi nhịp) và bò sát mặt đất một chút
+  //    • vài cung nhỏ mảnh chạm sàn cho cảm giác điện giật xuống đất
+  //    • vỏ nón shader (coneIntensity) mặc định tắt; flare ở miệng; không rung màn hình, không hiệu ứng chạm
+  //  Vùng sát thương vẫn là cả hình nón (coneSlope/hitWidth), 3 tia chỉ là hình ảnh.
   //
   //  API giữ nguyên như createSpinoBeamFx: charge / fire / fan / hide / firing.
   //  Khung LAN giữ cùng bố cục [yellow, boltsOnly, kind, ...] nhưng boltsOnly = "giga",
@@ -708,12 +870,14 @@
     accent:     [1.00, .78, .20],     // flare / sprite
     discColor:  [1.00, .55, .05],     // đĩa ở điểm chạm
     ringColor:  [1.00, .88, .42],     // sóng xung kích
-    coneIntensity: .55,               // độ sáng vỏ nón vàng bao quanh (0 = tắt hẳn vỏ, chỉ còn sét)
-    boltGain: 1.7,                    // độ sáng các nhát sét
+    coneIntensity: 0,                 // độ sáng vỏ nón vàng bao quanh (0 = tắt hẳn vỏ; thử .2 - .55 để bật lại)
+    boltGain: 1.2,                    // độ sáng chung của sét (giảm nếu còn chói)
     strobe: 1,                        // đèn môi trường nháy theo nhát sét (0 = tắt)
     shake: 0,                         // rung camera khi bắn (hiện đã bỏ hẳn)
-    arcs: 14,                         // số cung sét toả trong nón (tự tăng theo độ dài)
-    helix: 3,                         // số sợi xoắn ốc
+    boltWidth: .6,                    // độ dày 3 tia sét lớn
+    boltBright: 1.0,                  // độ sáng 3 tia sét lớn
+    zigzag: .22,                      // độ ngoằn ngoèo (0 = thẳng, ~.1 nhẹ, ~.3 gắt)
+    groundArcs: 3,                    // số cung nhỏ chạm đất tối đa (0 = tắt)
   };
 
   function createGigaLightningFx(game, replica = false) {
@@ -869,11 +1033,10 @@
     })), 23);
 
     // ---- bộ đệm dựng sét ----
-    const AX = [0, 1].map(() => new Float32Array(65 * 3));                   // 2 nhát trục (6 cấp)
+    const AX = [0, 1, 2].map(() => new Float32Array(33 * 3));                // 3 tia sét lớn (5 cấp)
     const FB = new Float32Array(33 * 3), RB = new Float32Array(49 * 3);      // cung sét (5 cấp)
     const TB = [0, 1, 2].map(() => new Float32Array(17 * 3));                // nhánh theo cấp (4 cấp)
-    const HX = new Float32Array(121 * 3);                                    // sợi xoắn ốc
-    const MAX_ARC = 24;
+    const MAX_ARC = 32;
     const arcClip = new Float32Array(MAX_ARC).fill(1), arcTouch = new Uint8Array(MAX_ARC), arcN = new Float32Array(MAX_ARC * 3);
     let rayStamp = -1;
 
@@ -916,99 +1079,72 @@
       tree(ox, oy, oz, dir.x * c + axisR.x * ca + axisU.x * sa, dir.y * c + axisR.y * ca + axisU.y * sa, dir.z * c + axisR.z * ca + axisU.z * sa,
         len, depth, halfW, I, sd);
     }
-    // sợi xoắn ốc LOE RA theo nón (bán kính tăng theo khoảng cách)
-    function helix(mouth, dir, Lh, idx, total) {
-      LIB.seedRng(seedC + idx * 977);
-      const phase = rand() * 6.283 + idx * 6.283 / total, pitch = rr(.10, .24) * (idx % 2 ? -1 : 1), spin = rr(4, 9) * (idx % 2 ? -1 : 1), seedPh = rand() * 6;
-      LIB.seedRng(seedF + idx * 131);
-      const n = Math.min(Math.max(Math.floor(Lh / .8), 8), 120) + 1;
-      let d1 = 0, d2 = 0;
-      for (let j = 0; j < n; j++) {
-        const s = j / (n - 1) * Lh;
-        const rd = (width * .5 + s * slope * .5) * Math.min(1, s / 2.5) * (.8 + .2 * Math.sin(s * .6 + seedPh));
-        const ang = phase + s * pitch + clock * spin;
-        const jit = .35 * (.4 + rd * .25);
-        d1 = d1 * .55 + (rand() - .5) * jit; d2 = d2 * .55 + (rand() - .5) * jit;
-        if (rand() < .05) { d1 *= 2.4; d2 *= 2.4; }
-        const ox = Math.cos(ang) * rd + d1, oy = Math.sin(ang) * rd + d2, k = j * 3;
-        HX[k]     = mouth.x + dir.x * s + axisR.x * ox + axisU.x * oy;
-        HX[k + 1] = mouth.y + dir.y * s + axisR.y * ox + axisU.y * oy;
-        HX[k + 2] = mouth.z + dir.z * s + axisR.z * ox + axisU.z * oy;
+    // thăm dò mặt đất cho 1 đường sét (slot): chạy raycast khi đổi khung chính, trả về hệ số cắt 0..1
+    function probe(mouth, ex, ey, ez, slot, refresh) {
+      if (refresh) {
+        arcClip[slot] = 1; arcTouch[slot] = 0;
+        rayDir.set(ex - mouth.x, ey - mouth.y, ez - mouth.z);
+        const len = rayDir.length(), phys = game.physics;
+        if (phys && phys.raycast && len > .5) {
+          rayDir.multiplyScalar(1 / len);
+          const h = phys.raycast(mouth, rayDir, len);
+          if (h && h.dist < len) {
+            arcClip[slot] = Math.max(.12, (h.dist - .1) / len); arcTouch[slot] = 1;
+            const hn = h.normal && h.normal.isVector3 ? h.normal : Yup;
+            arcN[slot * 3] = hn.x; arcN[slot * 3 + 1] = hn.y; arcN[slot * 3 + 2] = hn.z;
+          }
+        }
       }
-      rib.poly(HX, n, .42, .85, .1, (idx * .41) % 1, .6, 0);
+      return arcClip[slot];
     }
-    // các cung sét toả khắp thể tích nón; cung chạm đất bị cắt tại đất và bò sát mặt đất
-    function arcs(mouth, dir, Lh) {
-      const nArc = Math.min(MAX_ARC, Math.max(8, cfg.arcs + Math.floor(Lh / 10)));
-      const refresh = rayStamp !== seedC;
-      rayStamp = seedC;
-      const phys = game.physics;
-      for (let i = 0; i < nArc; i++) {
-        LIB.seedRng(seedC + i * 389 + 17);
-        const a = rand() * 6.2832, f = rr(.2, 1) * cfg.fill, t = Lh * rr(.4, 1);
+    // vài cung nhỏ mảnh chỉ vẽ khi thật sự chạm đất: cho cảm giác điện chạm sàn
+    function groundArcs(mouth, dir, Lh, refresh) {
+      let drawn = 0;
+      for (let i = 0; i < 8 && drawn < cfg.groundArcs; i++) {
+        const slot = 8 + i;
+        LIB.seedRng(seedC + i * 443 + 61);
+        const a = rand() * 6.2832, f = rr(.2, 1) * cfg.fill, t = Lh * rr(.3, .95);
         const rad = (width + t * slope) * f, ca = Math.cos(a), sa = Math.sin(a);
         let ex = mouth.x + dir.x * t + (axisR.x * ca + axisU.x * sa) * rad;
         let ey = mouth.y + dir.y * t + (axisR.y * ca + axisU.y * sa) * rad;
         let ez = mouth.z + dir.z * t + (axisR.z * ca + axisU.z * sa) * rad;
-        if (refresh) {                                                      // raycast chỉ chạy khi đổi khung chính
-          arcClip[i] = 1; arcTouch[i] = 0;
-          rayDir.set(ex - mouth.x, ey - mouth.y, ez - mouth.z);
-          const len = rayDir.length();
-          if (phys && phys.raycast && len > .5) {
-            rayDir.multiplyScalar(1 / len);
-            const h = phys.raycast(mouth, rayDir, len);
-            if (h && h.dist < len) {
-              arcClip[i] = Math.max(.12, (h.dist - .1) / len); arcTouch[i] = 1;
-              const hn = h.normal && h.normal.isVector3 ? h.normal : Yup;
-              arcN[i * 3] = hn.x; arcN[i * 3 + 1] = hn.y; arcN[i * 3 + 2] = hn.z;
-            }
-          }
-        }
-        const c = arcClip[i];
+        const c = probe(mouth, ex, ey, ez, slot, refresh);
+        if (!arcTouch[slot]) continue;
         ex = mouth.x + (ex - mouth.x) * c; ey = mouth.y + (ey - mouth.y) * c; ez = mouth.z + (ez - mouth.z) * c;
         const n = LIB.frac(FB, mouth.x, mouth.y, mouth.z, ex, ey, ez, 5, .2, seedC + i * 131, seedF + i * 137, 3);
-        rib.poly(FB, n, .34, .95, .12, (i * .37) % 1, .35, 0);
-        // nhánh tạt ra từ thân cung
-        tmp2.set(ex - mouth.x, ey - mouth.y, ez - mouth.z).normalize();
-        basis(tmp2);
-        LIB.seedRng(seedF + i * 83 + 11);
-        for (let f2 = 0; f2 < 2; f2++) {
-          const k = (6 + ((rand() * 20) | 0)) * 3;
-          coneBolt(FB[k], FB[k + 1], FB[k + 2], tmp2, .15, .9, rr(2, 7), 1, .26, .8, 1000 + i * 5 + f2);
-        }
-        if (arcTouch[i]) {                                                  // chạm đất: bò sát mặt đất
-          if (i < 8) crawl(ex + arcN[i * 3] * .1, ey + arcN[i * 3 + 1] * .1, ez + arcN[i * 3 + 2] * .1,
-            arcN[i * 3], arcN[i * 3 + 1], arcN[i * 3 + 2], rr(1.5, 4.5), .26, .9, 1200 + i);
-        } else {                                                            // cung kết thúc giữa không trung: xoè đầu cung
-          LIB.seedRng(seedF + i * 91 + 5);
-          coneBolt(ex, ey, ez, tmp2, -.2, .7, rr(1, 3), 1, .24, .8, 1400 + i);
-        }
+        rib.poly(FB, n, .22, .6, .12, (i * .37) % 1, .35, 0);
+        const nx = arcN[slot * 3], ny = arcN[slot * 3 + 1], nz = arcN[slot * 3 + 2];
+        crawl(ex + nx * .1, ey + ny * .1, ez + nz * .1, nx, ny, nz, rr(1.5, 3.5), .2, .6, 1200 + i);
+        drawn++;
       }
     }
 
+    // 3 tia sét lớn zigzag; mỗi nhịp (~0.12s) cả 3 đổi vị trí ngẫu nhiên trong nón (3 tia cách nhau ~120° quanh trục
+    // để không dồn 1 chỗ). Hình dáng zigzag lớn giữ ổn định trong nhịp, chi tiết nhỏ nhấp nháy ~26Hz.
     function buildStorm(mouth, dir, Lh, hitting, ig) {
       rib.begin();
       basis(dir);
-      // 2 nhát sét trục chính: dày, trắng-vàng, nối thẳng miệng -> điểm chạm
-      tmp.copy(mouth).addScaledVector(dir, Lh);
-      for (let k = 0; k < 2; k++) {
-        const n = LIB.frac(AX[k], mouth.x, mouth.y, mouth.z, tmp.x, tmp.y, tmp.z, 6, k ? .1 : .075, seedC + k * 211, seedF + k * 223, 3);
-        rib.poly(AX[k], n, k ? .55 : .8, k ? 1.15 : 1.5, .11, k * .37 + .1, .45, 0);
+      const refresh = rayStamp !== seedC;
+      rayStamp = seedC;
+      LIB.seedRng(seedC + 31);
+      const base = rand() * 6.2832;
+      for (let k = 0; k < 3; k++) {
+        LIB.seedRng(seedC + k * 389 + 17);
+        const a = base + k * 2.0944 + rr(-.6, .6), f = rr(.25, .95) * cfg.fill, t = Lh * rr(.8, 1);
+        const rad = (width + t * slope) * f, ca = Math.cos(a), sa = Math.sin(a);
+        let ex = mouth.x + dir.x * t + (axisR.x * ca + axisU.x * sa) * rad;
+        let ey = mouth.y + dir.y * t + (axisR.y * ca + axisU.y * sa) * rad;
+        let ez = mouth.z + dir.z * t + (axisR.z * ca + axisU.z * sa) * rad;
+        const c = probe(mouth, ex, ey, ez, k, refresh);
+        ex = mouth.x + (ex - mouth.x) * c; ey = mouth.y + (ey - mouth.y) * c; ez = mouth.z + (ez - mouth.z) * c;
+        const n = LIB.frac(AX[k], mouth.x, mouth.y, mouth.z, ex, ey, ez, 5, cfg.zigzag, seedC + k * 211, seedF + k * 223, 3);
+        rib.poly(AX[k], n, cfg.boltWidth, cfg.boltBright, .12, k * .37 + .1, .5, 0);
+        if (arcTouch[k]) {                                                  // đầu tia chạm đất: bò sát mặt đất 1 chút
+          const nx = arcN[k * 3], ny = arcN[k * 3 + 1], nz = arcN[k * 3 + 2];
+          crawl(ex + nx * .1, ey + ny * .1, ez + nz * .1, nx, ny, nz, rr(2, 5), .3, .8, 400 + k);
+        }
       }
-      for (let k = 0; k < cfg.helix; k++) helix(mouth, dir, Lh, k, cfg.helix);
-      arcs(mouth, dir, Lh);
-      basis(dir);
-      // sét phụt quanh miệng
-      for (let k = 0; k < 5; k++) { LIB.seedRng(seedF + k * 47 + 900); coneBolt(mouth.x, mouth.y, mouth.z, dir, .05, .85, rr(2, 6.5), 0, .3, 1.5, 200 + k); }
-      // châm ngòi: sét nan hoa, tắt rất nhanh
-      if (ig > .02) {
-        for (let k = 0; k < 14; k++) { LIB.seedRng(seedF + k * 59 + 1300); coneBolt(mouth.x, mouth.y, mouth.z, dir, -.3, .8, rr(8, 26) * (.5 + .5 * ig), 1, .55, 2.2 * ig, 300 + k); }
-      }
-      if (!hitting) {                                                       // đầu nón giữa không trung: xoè chùm sét
-        tmp3.copy(mouth).addScaledVector(dir, Lh);
-        const ex = tmp3.x, ey = tmp3.y, ez = tmp3.z;
-        for (let k = 0; k < 4; k++) { LIB.seedRng(seedF + k * 53 + 2500); coneBolt(ex, ey, ez, dir, -.3, .6, rr(3, 9), 1, .4, 1.1, 600 + k); }
-      }
+      groundArcs(mouth, dir, Lh, refresh);
       rib.end();
     }
 
@@ -1113,4 +1249,306 @@
     }
 
     return { charge, fire, fan, hide, get firing() { return firing; } };
+  }
+
+  // ==========================================================================
+  //  SPINO FIRE BREATH — dựng hiệu ứng (xem SPINO_FIRE ở đầu file để chỉnh)
+  // ==========================================================================
+  function createSpinoFireFx(game, yellow = false, replica = false, kind = "purple", over = null) {   // over: ghi đè cấu hình (dùng cho Gigan); Spino không truyền => như cũ
+    // kind: "purple" = beam tím (newBeam) · "red" = phun lửa đỏ (oldFire). yellow chỉ để giữ chỗ trong khung LAN.
+    const purple = kind === "purple", marker = purple ? "fire" : "redfire", pal = purple ? 1 : 0;
+    let big = over?.big ?? (purple ? 1 : 1.5);
+    const LIB = SPINO_BEAM_LIB, cfg = { ...SPINO_FIRE, ...SPINO_FIRE[kind], ...over }, GL = SPINO_FIRE_GLSL, rr = LIB.rr, rand = LIB.rand;
+    let lanId;
+    const sync = frame => {
+      if (replica || !game.lan) return;
+      lanId ??= game.lan.allocateBeam();
+      game.lan.beam(lanId, frame);
+    };
+    const heat = cfg.heat;
+    const root = new lt.Group();
+    root.name = "spino-fire-fx";
+    game.scene.add(root);
+    const add = (m, order = 20) => { m.frustumCulled = false; m.renderOrder = order; m.visible = false; root.add(m); return m; };
+    const additive = { transparent: true, blending: lt.AdditiveBlending, depthWrite: false, toneMapped: false };
+    const camPos = () => game.camera.position;
+    const Z = new lt.Vector3(0, 0, 1), Yup = new lt.Vector3(0, 1, 0);
+    const tmp = new lt.Vector3(), tmp2 = new lt.Vector3(), tmp3 = new lt.Vector3(), tmp4 = new lt.Vector3();
+    const endP = new lt.Vector3(), endN = new lt.Vector3(0, 1, 0), lastMouth = new lt.Vector3(), lastDir = new lt.Vector3(1, 0, 0);
+    let firing = false, clock = 0, impactClock = 0, fireT = -1, fanT = -1, flick = 1, flickT = 1, accF = 0, newTick = true;
+    let lastLen = 10, lastHit = false, lastFront = 10, tailT = -1, tailRaf = 0, tailPrev = 0, arriveT = 0;
+    const U = { uTime: { value: 0 }, uLen: { value: 30 }, uEnd: { value: 0 }, uFlick: { value: 1 }, uFront: { value: 30 }, uCut: { value: 0 } };
+
+    // nhịp: lửa chớp mượt hơn sét (~30 Hz), thỉnh thoảng 1 đợt "bùng"
+    function advance(dt) {
+      clock += dt; U.uTime.value = clock;
+      accF += dt; newTick = false;
+      if (accF >= 1 / 30) { accF %= 1 / 30; newTick = true; flickT = .86 + .26 * Math.random() + (Math.random() < .06 ? .35 : 0); }
+      flick += (flickT - flick) * Math.min(1, dt * 22);
+      U.uFlick.value = flick;
+    }
+    function strobe(x, y, z, k, dist) {
+      if (!cfg.strobe) return;
+      const pool = game.render && game.render.lightPool;
+      if (pool && pool.flash) { tmp3.set(x, y, z); pool.flash(tmp3, purple ? 0xa468ff : 0xff7a1e, k * cfg.strobe, dist || 60, .09); }
+    }
+
+    // ---------------- thân lửa: 3 lớp ống shader ----------------
+    const tubeGeo = new lt.CylinderGeometry(1, 1, 1, 28, 96, true);
+    const fanGeo = new lt.CylinderGeometry(1, 1, 1, 18, 56, true);
+    const BODY = {
+      core:  { int: 1.5,  r0: .12, slope: .040, wob: .06, rim: 1.0, erode: .2,  heat: 1.15, stretch: .5,  swirl: .4 },
+      flame: { int: 1.5,  r0: .30, slope: .100, wob: .18, rim: 1.4, erode: .7,  heat: 1.0,  stretch: .42, swirl: 1.0 },
+      outer: { int: .85,  r0: .55, slope: .170, wob: .25, rim: 2.2, erode: 1.0, heat: .75,  stretch: .34, swirl: 1.6 },
+    };
+    function tubeMat(o, own) {
+      const UU = own ? { uTime: U.uTime, uFlick: U.uFlick, uLen: { value: 30 }, uEnd: { value: 0 }, uFront: { value: 30 }, uCut: { value: 0 } } : U;
+      return new lt.ShaderMaterial({
+        uniforms: { uTime: UU.uTime, uLen: UU.uLen, uEnd: UU.uEnd, uFlick: UU.uFlick, uFront: UU.uFront, uCut: UU.uCut,
+          uInt: { value: o.int }, uR0: { value: o.r0 }, uSlope: { value: o.slope }, uRadK: { value: cfg.spread }, uWob: { value: o.wob },
+          uRim: { value: o.rim }, uErode: { value: o.erode }, uHeat: { value: o.heat * heat }, uStretch: { value: o.stretch }, uSwirl: { value: o.swirl }, uPal: { value: pal } },
+        vertexShader: GL.tubeVS, fragmentShader: GL.tubeFS(BEAM_NOISE_GLSL), side: lt.DoubleSide, ...additive,
+      });
+    }
+    const core = add(new lt.Mesh(tubeGeo, tubeMat(BODY.core)), 22);
+    const flame = add(new lt.Mesh(tubeGeo, tubeMat(BODY.flame)), 21);
+    const outer = add(new lt.Mesh(tubeGeo, tubeMat(BODY.outer)), 20);
+    const body = [core, flame, outer], bodyKey = ["core", "flame", "outer"];
+    // quạt (roar): mỗi tia là 1 ống lửa riêng, có uniform độ dài riêng
+    const lances = Array.from({ length: 8 }, () => add(new lt.Mesh(fanGeo, tubeMat({ ...BODY.flame, int: 1.9, r0: .22, slope: .07 }, true)), 21));
+    function placeTube(mesh, from, d, len) {
+      mesh.position.copy(from).addScaledVector(d, len / 2);
+      mesh.quaternion.setFromUnitVectors(Yup, d);
+      mesh.scale.set(1, len, 1);
+    }
+
+    // ---------------- sprite: cầu lửa / thảm lửa / flare / vòng xung kích ----------------
+    const quad = new lt.PlaneGeometry(1, 1);
+    const spriteVS = "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }";
+    const spriteMat = (mode, seed) => new lt.ShaderMaterial({
+      uniforms: { uTime: U.uTime, uInt: { value: 1 }, uMode: { value: mode }, uHeat: { value: heat }, uSeed: { value: seed }, uPal: { value: pal } },
+      vertexShader: spriteVS, fragmentShader: GL.spriteFS(BEAM_NOISE_GLSL), side: lt.DoubleSide, ...additive,
+    });
+    const flareMat = col => new lt.ShaderMaterial({
+      uniforms: { uCol: { value: new lt.Vector3(col[0], col[1], col[2]) }, uInt: { value: 1 } },
+      vertexShader: spriteVS, fragmentShader: GL.flareFS, side: lt.DoubleSide, ...additive,
+    });
+    const ringMat = col => new lt.ShaderMaterial({
+      uniforms: { uTime: U.uTime, uCol: { value: new lt.Vector3(col[0], col[1], col[2]) }, uInt: { value: 1 }, uR: { value: 0 }, uW: { value: .1 } },
+      vertexShader: spriteVS, fragmentShader: GL.ringFS(BEAM_NOISE_GLSL), side: lt.DoubleSide, ...additive,
+    });
+    const mouthFire = add(new lt.Mesh(quad, spriteMat(0, 9.7)), 24);
+    const mouthFlare = add(new lt.Mesh(quad, flareMat(purple ? [.62, .28, 1] : [1, .5, .12])), 25);
+    const hitFire = [0, 1].map(k => add(new lt.Mesh(quad, spriteMat(0, 2.3 + k * 5.1)), 24));
+    const hitCarpet = add(new lt.Mesh(quad, spriteMat(1, 3.1)), 19);
+    const ignRing = add(new lt.Mesh(quad, ringMat(purple ? [.82, .55, 1] : [1, .6, .22])), 19);
+    const hitRing = add(new lt.Mesh(quad, ringMat(purple ? [.7, .35, 1] : [1, .5, .15])), 19);
+    function billboard(mesh, pos, size) { mesh.position.copy(pos); mesh.quaternion.copy(game.camera.quaternion); mesh.scale.setScalar(size); }
+    function lookDir(mesh, from, dir) { mesh.position.copy(from); mesh.quaternion.setFromUnitVectors(Z, dir); }
+
+    // ---------------- giai đoạn nạp: than hồng bùng lên + tàn lửa bị hút vào miệng ----------------
+    const ball = add(new lt.Mesh(new lt.IcosahedronGeometry(1, 3), new lt.ShaderMaterial({
+      uniforms: { uTime: U.uTime, uFlick: U.uFlick, uInt: { value: 1 }, uHeat: { value: heat }, uPal: { value: pal } },
+      vertexShader: "varying vec3 vN, vV, vO; void main(){ vO = position; vN = normalize(normalMatrix * normal); vec4 wp = modelMatrix * vec4(position, 1.); vV = normalize(cameraPosition - wp.xyz); gl_Position = projectionMatrix * viewMatrix * wp; }",
+      fragmentShader: GL.ballFS(BEAM_NOISE_GLSL), side: lt.FrontSide, ...additive,
+    })), 25);
+    const NP = 160;
+    const pDir = Array.from({ length: NP }, () => new lt.Vector3(Math.random() - .5, Math.random() - .5, Math.random() - .5).normalize());
+    const pPhase = Float32Array.from({ length: NP }, () => Math.random()), pSpeed = Float32Array.from({ length: NP }, () => rr(.9, 1.7));
+    const ppos = new Float32Array(NP * 3), pfade = new Float32Array(NP);
+    const pointGeo = new lt.BufferGeometry();
+    pointGeo.setAttribute("position", new lt.BufferAttribute(ppos, 3).setUsage(lt.DynamicDrawUsage));
+    pointGeo.setAttribute("aFade", new lt.BufferAttribute(pfade, 1).setUsage(lt.DynamicDrawUsage));
+    const inflow = add(new lt.Points(pointGeo, new lt.ShaderMaterial({
+      uniforms: { uSize: { value: 1 } },
+      vertexShader: "attribute float aFade; varying float vF; uniform float uSize; void main(){ vF = aFade; vec4 mv = viewMatrix * vec4(position, 1.); gl_PointSize = uSize * aFade * 420. / max(-mv.z, .5); gl_Position = projectionMatrix * mv; }",
+      fragmentShader: `varying float vF; void main(){ vec2 p = gl_PointCoord - .5; float d = length(p) * 2.; if (d > 1.) discard; float a = pow(1. - d, 2.); gl_FragColor = vec4(PTCOL * a * vF * 5., 1.); }`.replace("PTCOL", purple ? "vec3(.72, .38, 1.)" : "vec3(1., .5, .1)"),
+      ...additive,
+    })), 24);
+
+    function killAll() {
+      cancelAnimationTail();
+      for (const m of [core, flame, outer, mouthFire, mouthFlare, ...hitFire, hitCarpet, ignRing, hitRing, ball, inflow, ...lances]) m.visible = false;
+    }
+    function cancelAnimationTail() {
+      tailT = -1;
+      if (tailRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(tailRaf);
+      tailRaf = 0;
+    }
+    // đuôi lửa: sau khi ngừng phun, ngọn lửa tách khỏi miệng và trôi đi (không tắt phụt)
+    function tailStep(now) {
+      tailRaf = 0;
+      if (tailT < 0) return;
+      const dt = Math.min(.05, Math.max(0, (now - tailPrev) / 1000)); tailPrev = now;
+      tailT += dt;
+      if (tailT >= cfg.tail) { killAll(); return; }
+      clock += dt; U.uTime.value = clock;
+      const k = tailT / cfg.tail, fall = (1 - k) * (1 - k);
+      U.uCut.value = Math.min(lastLen, tailT * cfg.frontSpeed * .7);
+      for (let b = 0; b < 3; b++) body[b].material.uniforms.uInt.value = BODY[bodyKey[b]].int * cfg.intensity * fall * (b === 0 ? cfg.coreK : 1);
+      mouthFire.visible = mouthFlare.visible = false; hitFire.forEach(m => { m.material.uniforms.uInt.value *= .85; });
+      hitCarpet.material.uniforms.uInt.value *= .88;
+      tailRaf = requestAnimationFrame(tailStep);
+    }
+    function hide() {
+      if (lanId != null) game.lan.beam(lanId, null);
+      const was = firing;
+      firing = false; fireT = -1; fanT = -1;
+      if (was && cfg.tail > 0 && lastFront > 2 && typeof requestAnimationFrame === "function" && core.visible) {
+        for (const m of [mouthFire, mouthFlare, ignRing, hitRing, ball, inflow, ...lances]) m.visible = false;
+        U.uFront.value = lastLen;
+        tailT = 0; tailPrev = performance.now();
+        if (!tailRaf) tailRaf = requestAnimationFrame(tailStep);
+      } else if (tailT < 0) killAll();
+    }
+    hide();
+
+    // ---- nạp: p = 0..1, aim = hướng từ miệng tới mục tiêu ----
+    function charge(mouth, aim, p, dt) {
+      sync([yellow, marker, "charge", mouth.toArray(), aim.toArray(), p]);
+      advance(dt);
+      killAll();
+      firing = false; fireT = -1; fanT = -1;
+      const pulse = 1 + .07 * Math.sin(clock * 34), r = (.2 + 1.0 * p) * pulse;
+      ball.visible = mouthFlare.visible = mouthFire.visible = inflow.visible = true;
+      ball.position.copy(mouth); ball.scale.setScalar(r);
+      ball.material.uniforms.uInt.value = (.5 + .9 * p) * cfg.intensity;
+      mouthFlare.material.uniforms.uInt.value = (.35 + 1.4 * p) * cfg.intensity * flick;
+      billboard(mouthFlare, mouth, r * (4 + 3 * p));
+      mouthFire.material.uniforms.uInt.value = (.25 + 1.1 * p) * cfg.intensity * flick;
+      billboard(mouthFire, mouth, r * (2.4 + 1.6 * p));
+      game.fx?.fireCharge?.(mouth, p, { dt, radius: r, purple, aim, light: cfg.light });
+      // tàn lửa bị hút vào miệng (xoáy quanh trục ngắm)
+      const R0 = 9 + 5 * p, shown = Math.floor(NP * Math.min(1, .12 + p));
+      for (let k = 0; k < NP; k++) {
+        const u = (pPhase[k] + clock * pSpeed[k] * .9) % 1, rad = R0 * Math.pow(1 - u, 1.6) + r * .9;
+        tmp.copy(pDir[k]).applyAxisAngle(aim, (1 - u) * (1 - u) * 2.6 * (1 + p));
+        ppos[k * 3] = mouth.x + tmp.x * rad; ppos[k * 3 + 1] = mouth.y + tmp.y * rad; ppos[k * 3 + 2] = mouth.z + tmp.z * rad;
+        pfade[k] = k < shown ? Math.min(1, u * 5) * (.5 + .5 * u) : 0;
+      }
+      pointGeo.attributes.position.needsUpdate = true; pointGeo.attributes.aFade.needsUpdate = true;
+      inflow.material.uniforms.uSize.value = .08 + .06 * p;
+      if (newTick && p > .3 && Math.random() < .3) strobe(mouth.x, mouth.y, mouth.z, 90 + 330 * p, 40);
+      if (cfg.shake) game.player?.addShake?.(.004 * p);
+    }
+
+    // ---- bắn: dir đã khoá, length theo raycast, hit = {point, normal, dist} hoặc null ----
+    // (trên máy replica LAN hit chỉ có normal, không có point -> suy ra từ mouth + dir * length)
+    function fire(mouth, dir, length, hit, dt) {
+      sync([yellow, marker, "fire", mouth.toArray(), dir.toArray(), length, hit?.normal?.toArray()]);
+      cancelAnimationTail();
+      const starting = !firing;
+      advance(dt);
+      impactClock += dt;
+      if (starting) {
+        fireT = 0; impactClock = 0; arriveT = 0;
+        strobe(mouth.x, mouth.y, mouth.z, 1500, 90);
+        game.fx?.fireBurst?.(mouth, dir, { purple, scale: big * cfg.burst, light: cfg.light });
+        const dc = camPos().distanceTo(mouth);
+        if (cfg.kick) game.player?.addShake?.(cfg.kick * Math.max(0, 1 - dc / 80));
+      } else fireT += dt;
+      firing = true; fanT = -1;
+      for (const m of [ball, inflow, ...lances]) m.visible = false;
+      const Lh = Math.max(.1, length), pulse = 1 + .08 * Math.sin(clock * 83);
+      const front = Math.min(Lh, cfg.startFront + fireT * cfg.frontSpeed);  // đầu ngọn lửa đang mọc ra
+      const rk = cfg.ramp > .05 ? Math.min(1, fireT / cfg.ramp) : 1, grow = rk * rk * (3 - 2 * rk);   // bùng dần
+      lastLen = Lh; lastFront = front; lastMouth.copy(mouth); lastDir.copy(dir);
+      U.uLen.value = Lh; U.uFront.value = front; U.uCut.value = 0;
+      const hitting = !!hit;
+      lastHit = hitting;
+      U.uEnd.value = (hitting && cfg.splash !== false) ? 0 : 1;   // splash === false: lửa tan dần ở cuối thân, không tràn ra chỗ chạm
+      if (hitting) {
+        if (hit.point) endP.copy(hit.point); else endP.copy(mouth).addScaledVector(dir, Lh);
+        endN.copy(hit.normal && hit.normal.isVector3 ? hit.normal : Yup);
+        if (endN.lengthSq() < 1e-6) endN.copy(Yup); else endN.normalize();
+      }
+      const ig = (fireT >= 0 && fireT < .5 ? Math.exp(-fireT * 7) : 0) * cfg.ignite;   // năng lượng lúc phụt, tắt dần
+      for (let b = 0; b < 3; b++) {
+        body[b].visible = !(b === 2 && cfg.outer === false);   // outer === false: tắt lớp quầng ngoài cùng (mây nón)
+        placeTube(body[b], mouth, dir, Lh);
+        body[b].material.uniforms.uInt.value = BODY[bodyKey[b]].int * cfg.intensity * (1 + .5 * ig) * (b === 0 ? cfg.coreK : 1) * (.2 + .8 * grow);
+        body[b].material.uniforms.uRadK.value = cfg.spread * (.55 + .45 * grow);
+      }
+      // quả cầu lửa + flare ở miệng (to và chói hơn lúc vừa phụt)
+      mouthFire.visible = mouthFlare.visible = true;
+      tmp.copy(mouth).addScaledVector(dir, .7);
+      mouthFire.material.uniforms.uInt.value = (1.0 + 1.6 * ig) * cfg.intensity * flick;
+      billboard(mouthFire, tmp, (3.2 + 6.5 * ig) * pulse * big);
+      mouthFlare.material.uniforms.uInt.value = (.8 + .3 * Math.sin(clock * 55) + 2.2 * ig) * cfg.intensity * flick * (purple ? 1 : .7) * (.3 + .7 * grow);
+      billboard(mouthFlare, mouth, (6 + 9 * ig) * pulse * big);
+      // vòng xung kích lúc phụt
+      ignRing.visible = cfg.ring && ig > .02;
+      if (ignRing.visible) {
+        const u = Math.min(1, fireT / .5);
+        lookDir(ignRing, mouth, dir); ignRing.scale.setScalar(34);
+        ignRing.material.uniforms.uR.value = Math.max(.03, u); ignRing.material.uniforms.uW.value = .05 + .08 * u;
+        ignRing.material.uniforms.uInt.value = 2.4 * (1 - u) * cfg.intensity;
+      }
+      // điểm chạm: chỉ hiện khi đầu lửa đã tới nơi
+      const arrived = cfg.splash !== false && hitting && front >= Lh - .5;   // splash === false: tắt lửa tràn / vết cháy / đám cháy ở chỗ chạm
+      hitFire[0].visible = hitFire[1].visible = hitCarpet.visible = hitRing.visible = arrived;
+      arriveT = arrived ? arriveT + dt : 0;
+      if (arrived) {
+        const k = Math.min(1, arriveT * 5);
+        tmp2.copy(endP).addScaledVector(endN, .15);
+        hitCarpet.position.copy(tmp2); hitCarpet.quaternion.setFromUnitVectors(Z, endN); hitCarpet.scale.setScalar((15 + 1.2 * Math.sin(clock * 31)) * big);
+        hitCarpet.material.uniforms.uInt.value = 1.25 * cfg.intensity * flick;
+        hitFire.forEach((m, j) => {
+          tmp.copy(tmp2).addScaledVector(endN, 1.6 + 1.1 * j + .4 * Math.sin(clock * 9 + j * 2));
+          billboard(m, tmp, (6.5 - 1.5 * j + .8 * Math.sin(clock * 37 + j)) * (.5 + .5 * k) * big);
+          m.material.uniforms.uInt.value = (1.25 - .25 * j) * cfg.intensity * flick;
+        });
+        const u = (impactClock * 1.7) % 1;
+        hitRing.position.copy(tmp2); hitRing.quaternion.setFromUnitVectors(Z, endN); hitRing.scale.setScalar(26 * big);
+        hitRing.material.uniforms.uR.value = Math.max(.02, u); hitRing.material.uniforms.uW.value = .06 + .08 * u;
+        hitRing.material.uniforms.uInt.value = 1.5 * (1 - u) * cfg.intensity;
+      }
+      // đèn môi trường nháy theo nhịp lửa
+      if (newTick && Math.random() < .35) {
+        const s = Lh * Math.random() * Math.min(1, 40 / Lh);
+        strobe(mouth.x + dir.x * s, mouth.y + dir.y * s, mouth.z + dir.z * s, 300 + 280 * Math.random(), 55);
+      }
+      if (arrived && newTick && Math.random() < .4) strobe(endP.x, endP.y + .8, endP.z, 520 + 380 * Math.random(), 50);
+      // hạt + đèn + heat haze + vết cháy + đám cháy mặt đất
+      game.fx?.fireBreath?.(mouth, dir, {
+        dt, length: Lh, front, purple, scale: 1, spread: cfg.spread, hit: arrived ? endP : null, normal: arrived ? endN : undefined,
+        ground: purple ? false : cfg.groundFire, scorch: cfg.scorch, ig, light: cfg.light, grow,
+      });
+      const d = camPos().distanceTo(mouth);
+      if (cfg.shake) game.player?.addShake?.(cfg.shake * Math.max(0, 1 - d / 70));
+    }
+
+    // ---- roar: quạt lửa từ miệng xuống đất (mỗi arc.end là 1 tia) ----
+    function fan(mouth, arcs, dt) {
+      sync([yellow, marker, "fan", mouth.toArray(), arcs.map(arc => arc.end.toArray())]);
+      cancelAnimationTail();
+      const starting = !firing;
+      advance(dt);
+      if (starting || fanT < 0) { fanT = 0; strobe(mouth.x, mouth.y, mouth.z, 900, 70); game.fx?.fireBurst?.(mouth, Yup, { purple, scale: .8, light: cfg.light }); } else fanT += dt;
+      firing = true; fireT = -1;
+      for (const m of [core, flame, outer, ball, inflow, hitFire[0], hitFire[1], hitCarpet, hitRing, ignRing]) m.visible = false;
+      mouthFire.visible = mouthFlare.visible = true;
+      billboard(mouthFire, mouth, 5 + .6 * Math.sin(clock * 40)); mouthFire.material.uniforms.uInt.value = 1.5 * cfg.intensity * flick;
+      billboard(mouthFlare, mouth, 8); mouthFlare.material.uniforms.uInt.value = 1.3 * cfg.intensity * flick;
+      let idx = 0;
+      for (const arc of arcs) {
+        const e = arc.end;
+        if (idx >= lances.length || mouth.distanceToSquared(e) < .04) continue;
+        const ln = lances[idx++];
+        tmp4.subVectors(e, mouth); const L = tmp4.length(); tmp4.multiplyScalar(1 / L);
+        const mat = ln.material.uniforms;
+        mat.uLen.value = L; mat.uFront.value = Math.min(L, 4 + fanT * cfg.frontSpeed); mat.uEnd.value = 0; mat.uCut.value = 0;
+        mat.uInt.value = 1.9 * cfg.intensity;
+        ln.visible = true; placeTube(ln, mouth, tmp4, L);
+        game.fx?.fireBreath?.(mouth, tmp4, { dt: dt * .35, length: L, front: Math.min(L, 4 + fanT * cfg.frontSpeed), purple, scale: .55, spread: cfg.spread * .7, lite: true });
+        if (fanT * cfg.frontSpeed >= L - 1) game.fx?.fireSplash?.(e, Yup, { dt, scale: 1.05, ground: false, scorch: cfg.scorch });
+        if (newTick && Math.random() < .12) strobe(e.x, e.y + .8, e.z, 420 + 300 * Math.random(), 45);
+      }
+    }
+
+    // tune(o): đổi cấu hình lúc chạy (vd Gigan khổng lồ x2). Chỉ nhận các khoá đã có trong cfg + big.
+    function tune(o) { for (const k in o) if (k === "big") big = o[k]; else if (k in cfg) cfg[k] = o[k]; }
+    // kill(): tắt NGAY (không để đuôi lửa trôi) — dùng khi quái bị reset / người chơi chết.
+    function kill() { cancelAnimationTail(); firing = false; fireT = -1; fanT = -1; killAll(); }
+    return { charge, fire, fan, hide, kill, tune, get firing() { return firing; } };
   }

@@ -8,6 +8,7 @@
     const beamFrames = new Map(), replicaBeams = new Map();
     let nextBeamId = 0, flameFrames = [], remoteFlames = [], frameAnkylos = [], frameWoodAllies = [], remoteExtract = false;
     let stageStarted = 0, guestStage = 0, transportReady = false, phase = "waiting";
+    let elapsedSeconds = 0, victorySeconds = null;
     let loadingReserve = false, requiredGigas = 0;
     const v3 = array => array ? new W().fromArray(array) : null;
     function clearReplicas() {
@@ -37,7 +38,10 @@
     }
     const campaignGame = Object.create(game);
     campaignGame.hud = campaignHud;
-    const campaign = game.campaign = createArenaCampaign(campaignGame, () => { phase = "victory"; }, () => {
+    const campaign = game.campaign = createArenaCampaign(campaignGame, () => {
+      victorySeconds = Math.floor(elapsedSeconds);
+      phase = "victory";
+    }, () => {
       phase = "defeat";
       reason = "Transport destroyed";
     }, {
@@ -427,6 +431,8 @@
       remote.speed = 0;
       remote.reload = -1;
       phase = "entry";
+      elapsedSeconds = 0;
+      victorySeconds = null;
       reason = "";
       stageStarted = guestStage = requiredGigas = 0;
       hostRevive.reset();
@@ -719,6 +725,7 @@
       synced = true;
       if (fresh) {
         phase = packet.phase;
+        if (phase === "victory") victorySeconds = packet.victorySeconds;
         reason = packet.reason;
         worldHud.wave = packet.wave;
         worldHud.stage = packet.stage;
@@ -977,7 +984,10 @@
       const running = phase === "active" || phase === "entry";
       if (role === "host") {
         flameFrames = [];
-        if (running && !hostPaused) simulate(dt, now);
+        if (running && !hostPaused) {
+          elapsedSeconds += dt;
+          simulate(dt, now);
+        }
         if (hostPaused && Number.isFinite(remote.hurtAt)) remote.hurtAt += dt * 1000;
       } else {
         playback(dt);
@@ -1003,6 +1013,7 @@
         send(role === "host" ? { type: "world", hostPose: pose(), hostAlive: player.alive, paused: hostPaused,
           guestHealth: remote.health, guestHit: remote.hit, guestReviveId,
           guestReviveSeconds: guestRevive.seconds(), phase, reason, hud: worldHud,
+          ...(phase === "victory" ? { victorySeconds } : {}),
           stage: campaign.stage, wave: campaign.wave, stageStarted, transportReady,
           raptors: raptors.map(unit => unit.lanSnapshot()), sentries: sentries.lanSnapshot(),
           woodAllies: game.woodAnkylos.snapshot(),
@@ -1034,6 +1045,9 @@
           menuOpen = false;
           match.hidden = true;
           hud.clearRadio?.();
+          const timeStat = menu.root.querySelector('[data-f="coop-time-stat"]');
+          timeStat.hidden = !Number.isFinite(victorySeconds);
+          if (!timeStat.hidden) timeStat.querySelector('[data-f="coop-time"]').textContent = menu.fmtTime(victorySeconds);
           menu.root.querySelector('[data-f="result-status"]').hidden = true;
           menu.show("complete");
           game.events.emit("arena:music", { track: "ambient" });

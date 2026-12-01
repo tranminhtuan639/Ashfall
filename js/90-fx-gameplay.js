@@ -3784,6 +3784,319 @@ void main() {
         L.distance = 10 + 22 * pr; L.intensity = (30 + 240 * pr) * flick;
       }
     }
+    // ===== SPINO FIRE BREATH =====
+    // Hơi thở lửa của Spino. Thân lửa (shader) + quả cầu lửa + thảm lửa do AJ-spino-beam.js vẽ; ở đây phát phần THỂ TÍCH và VẬT LÝ:
+    //  fireBreath: mỗi frame khi đang phun — lobe lửa flipbook chảy dọc thân (nóng/trắng ở miệng -> cam -> đỏ sẫm ở đuôi, bốc lên theo độ nguội),
+    //              glow additive cho bloom, lõi trắng nóng, tàn lửa + tia lửa, khói đen ở đuôi/rìa, khói miệng, heat haze, 3 đèn động nhấp nháy,
+    //              và fireSplash ở điểm chạm.
+    //  fireSplash: lửa tràn mặt đất + cầu lửa cuộn bốc lên + tia lửa + khói đen + bụi xung kích + vết cháy + đám cháy lưu lại.
+    //  fireBurst:  một phát nổ lửa lúc bắt đầu phun.   fireCharge: giai đoạn nạp (lửa bị hút vào miệng, than hồng, khói rỉ ra từ hàm).
+    // Phát hạt theo kiểu làm tròn ngẫu nhiên (sfCount) nên gọi nhiều lần/frame (quạt roar) vẫn đúng mật độ.
+    const sfFwd = new W(), sfU = new W(), sfR = new W(), sfV = new W(), sfP = new W(), sfQ = new W(), sfHit = new W(), sfN = new W(), sfLights = [null, null, null];
+    const sfC = [0, 0, 0];
+    let sfPur = false;   // true = lửa/plasma TÍM (beam tím); các hàm công khai đặt cờ này theo o.purple, màu lửa được đổi bằng sfT
+    const sfT = [0, 0, 0];
+    function sfTint(cr, cg, cb) {   // đổi màu lửa (đỏ-cam) sang tím điện; lửa thường trả nguyên
+      if (!sfPur) { sfT[0] = cr; sfT[1] = cg; sfT[2] = cb; } else { sfT[0] = cr * 0.6; sfT[1] = cg * 0.28 + 0.1; sfT[2] = cr * 0.9 + 0.2; }
+      return sfT;
+    }
+    let sfIdle = 9, sfTime = 0, sfScorch = -1e9, sfGround = -1e9;   // sfScorch/sfGround: mốc thời gian (ms) lần cuối đặt vết cháy / đám cháy
+    const sfCount = (x) => { const n = Math.floor(x); return n + (ht() < x - n ? 1 : 0); };
+    function sfBasis(dir) {
+      sfU.set(0, 1, 0);
+      if (Math.abs(dir.y) > 0.95) sfU.set(1, 0, 0);
+      sfR.crossVectors(dir, sfU).normalize();
+      sfU.crossVectors(sfR, dir).normalize();
+    }
+    // màu lobe theo vị trí dọc thân (f = 0 ở miệng .. 1 ở đuôi): trắng-vàng -> cam -> đỏ cam
+    function sfColor(f, core) {
+      const t = Math.min(1, f * 1.5);
+      sfC[0] = 9 - 2.8 * t;
+      sfC[1] = (core ? 6.6 : 4.4) - (core ? 3.8 : 3.1) * t;
+      sfC[2] = (core ? 2.8 : 0.95) - (core ? 2.3 : 0.75) * t;
+    }
+    function sfLobe(x, y, z, vx, vy, vz, life, s0, s1, cr, cg, cb, rise, shade, drag) {
+      const id = l.emit(x, y, z, vx, vy, vz, life, s0, s1);
+      if (id < 0) return -1;
+      const k = Ze(0.85, 1.15), tc = sfTint(cr, cg, cb);
+      l.frame[id] = ht() < 0.2 ? 7 : (ht() * 6) | 0;
+      l.ramp[id] = sfPur ? 4 : 2;
+      l.r[id] = tc[0] * k; l.g[id] = tc[1] * k; l.b[id] = tc[2] * k;
+      l.a[id] = 0.95; l.shade[id] = 2 + shade;
+      l.drag[id] = drag; l.grav[id] = -rise; l.wind[id] = 0.5; l.turb[id] = 2.2;
+      l.rot[id] = ht() * 6.283; l.rotv[id] = (ht() - 0.5) * 3.4;
+      l.sk[id] = 2; l.fin[id] = 0.06; l.fout[id] = 0.55;
+      return id;
+    }
+    function sfGlow(x, y, z, vx, vy, vz, life, s0, s1, cr, cg, cb, drag) {
+      const id = c.emit(x, y, z, vx, vy, vz, life, s0, s1);
+      if (id < 0) return -1;
+      const tc = sfTint(cr, cg, cb);
+      c.frame[id] = V1; c.ramp[id] = sfPur ? 4 : 2;
+      c.r[id] = tc[0]; c.g[id] = tc[1]; c.b[id] = tc[2];
+      c.drag[id] = drag; c.rot[id] = ht() * 6.283; c.rotv[id] = (ht() - 0.5) * 3;
+      c.fin[id] = 0.1; c.fout[id] = 0.45; c.wind[id] = 1; c.turb[id] = 1.5;
+      return id;
+    }
+    function sfEmber(x, y, z, vx, vy, vz, life, size, boost) {
+      const id = c.emit(x, y, z, vx, vy, vz, life, size, size * 0.3);
+      if (id < 0) return -1;
+      const tc = sfTint(10 * boost, 4.2 * boost, 1 * boost);
+      c.frame[id] = oo; c.ramp[id] = 3;
+      c.r[id] = tc[0]; c.g[id] = tc[1]; c.b[id] = tc[2];
+      c.drag[id] = 0.8; c.grav[id] = -0.6; c.turb[id] = 4; c.wind[id] = 1; c.fout[id] = 0.5;
+      return id;
+    }
+    function sfSpark(x, y, z, vx, vy, vz, life, size, grav, cr, cg, cb) {
+      const tc = sfTint(cr, cg, cb);
+      return beamSpark(x, y, z, vx, vy, vz, life, size, grav, tc[0], tc[1], tc[2]);
+    }
+    function sfFlare(x, y, z, life, s0, s1, cr, cg, cb) {
+      const tc = sfTint(cr, cg, cb);
+      return w(x, y, z, life, s0, s1, tc[0], tc[1], tc[2], oo);
+    }
+    function sfSmoke(x, y, z, vx, vy, vz, life, s0, s1, dark, alpha, rise, shade) {
+      const id = sfPur ? _(x, y, z, vx, vy, vz, life, s0, s1, dark * 1.1, dark * 0.8, dark * 1.4, alpha, shade, 1.1, rise, 1, -1)
+        : _(x, y, z, vx, vy, vz, life, s0, s1, dark, dark * 0.95, dark * 0.9, alpha, shade, 1.1, rise, 1, -1);
+      if (id >= 0) { l.fin[id] = 0.2; l.turb[id] = 1; }
+      return id;
+    }
+    function sfLight(k, px, py, pz, hot, flick, dist, inten) {
+      const pool = y();
+      if (!sfLights[k]) sfLights[k] = pool && pool.acquire ? pool.acquire() : null;
+      const slot = sfLights[k];
+      if (!slot) return;
+      const L = slot.light;
+      if (sfPur) L.color.setRGB(0.58 + 0.1 * Math.sin(sfTime * 41 + k), 0.24 + 0.1 * Math.sin(sfTime * 37 + k * 2), 1);
+      else if (hot) L.color.setRGB(1, 0.66 + 0.06 * Math.sin(sfTime * 43 + k), 0.2);
+      else L.color.setRGB(1, 0.4 + 0.1 * Math.sin(sfTime * 47 + k * 2), 0.1);
+      L.position.set(px, py, pz);
+      L.distance = dist; L.intensity = inten * flick;
+    }
+
+    // ---- fireSplash: chỗ lửa đập xuống ----
+    function fireSplash(pos, nrm, o = {}) {
+      const dt = Math.min(o.dt || 1 / 60, 0.1), sc = o.scale || 1, sq = Math.sqrt(sc);
+      sfPur = !!o.purple;
+      sfHit.copy(pos);
+      if (nrm && nrm.isVector3) sfN.copy(nrm); else sfN.set(0, 1, 0);
+      const shade = m(sfHit, null);
+      // (1) lửa tràn theo mặt đất
+      for (let k = sfCount(dt * 130 * sc); k > 0; k--) {
+        ro(sfN, 3.2, sfP);
+        const sp = Ze(6, 15) * sq;
+        const core = ht() < 0.35;
+        sfLobe(sfHit.x + sfN.x * 0.35, sfHit.y + sfN.y * 0.35, sfHit.z + sfN.z * 0.35,
+          sfP.x * sp, sfP.y * sp * 0.5 + 0.6, sfP.z * sp, Ze(0.45, 0.85), (core ? 0.8 : 1.1) * sc, (core ? 2.2 : 3.4) * sc,
+          core ? 9 : 7.2, core ? 5.6 : 3.2, core ? 2 : 0.6, 1.0, shade, 1.5);
+      }
+      // (2) cầu lửa cuộn bốc lên
+      for (let k = sfCount(dt * 42 * sc); k > 0; k--) {
+        ro(sfN, 0.5, sfP);
+        const sp = Ze(3, 10) * sq, core = ht() < 0.4;
+        sfLobe(sfHit.x + sfN.x * 0.4, sfHit.y + sfN.y * 0.4, sfHit.z + sfN.z * 0.4,
+          sfP.x * sp, sfP.y * sp, sfP.z * sp, Ze(0.6, 1.1), 1.8 * sc, Ze(4.2, 5.8) * sc,
+          core ? 9 : 7, core ? 5.4 : 2.8, core ? 1.6 : 0.5, 2.4, shade, 1.4);
+      }
+      // (3) glow additive lớn cho bloom
+      for (let k = sfCount(dt * 16 * sc); k > 0; k--) {
+        ro(sfN, 0.8, sfP);
+        const sp = Ze(1, 5) * sq;
+        sfGlow(sfHit.x + sfN.x * 0.6, sfHit.y + sfN.y * 0.6, sfHit.z + sfN.z * 0.6, sfP.x * sp, sfP.y * sp, sfP.z * sp,
+          Ze(0.25, 0.5), 3.4 * sc, 8 * sc, 2.8, 1.2, 0.25, 1.6);
+      }
+      // (4) tia lửa + (5) tàn lửa bốc lên
+      for (let k = sfCount(dt * 110 * sc); k > 0; k--) {
+        ro(sfN, 1.15, sfP);
+        const sp = Ze(8, 32) * Math.pow(sc, 0.6);
+        sfSpark(sfHit.x + sfN.x * 0.3, sfHit.y + sfN.y * 0.3, sfHit.z + sfN.z * 0.3, sfP.x * sp, sfP.y * sp + 2, sfP.z * sp,
+          Ze(0.4, 1.1), 0.09 * sc, 9.81, 8, 4, 0.9);
+      }
+      for (let k = sfCount(dt * 30 * sc); k > 0; k--) {
+        ro(sfN, 1.3, sfP);
+        const sp = Ze(1, 5);
+        sfEmber(sfHit.x + sfN.x * 0.4, sfHit.y + sfN.y * 0.4, sfHit.z + sfN.z * 0.4, sfP.x * sp, sfP.y * sp + 2, sfP.z * sp, Ze(1.1, 2.4), 0.1 * sc, 1);
+      }
+      // (6) khói đen bốc thành cột
+      for (let k = sfCount(dt * 11 * sc); k > 0; k--) {
+        const g = Ze(0.035, 0.07);
+        sfSmoke(sfHit.x + sfN.x * 0.6, sfHit.y + sfN.y * 0.6, sfHit.z + sfN.z * 0.6, (ht() - 0.5) * 3, Ze(3, 7), (ht() - 0.5) * 3,
+          Ze(1.8, 3), 1.8 * sc, Ze(5, 8) * sc, g, 0.6, 2.2, shade);
+      }
+      // (7) bụi xung kích toả theo mặt đất
+      for (let k = sfCount(dt * 6 * sc); k > 0; k--) {
+        for (let q = 0; q < 5; q++) {
+          ro(sfN, 3, sfP);
+          const sp = Ze(5, 12) * sq, g = Ze(0.1, 0.14);
+          _(sfHit.x + sfN.x * 0.3, sfHit.y + sfN.y * 0.3, sfHit.z + sfN.z * 0.3, sfP.x * sp, sfP.y * sp * 0.4 + 0.8, sfP.z * sp,
+            Ze(1, 1.8), 0.9 * sc, Ze(3, 5) * sc, g * 1.1, g, g * 0.95, 0.45, shade, 1.4, 0.9, 1, -1);
+        }
+      }
+      // (8) vết cháy + đám cháy lưu lại trên mặt đất
+      const now = performance.now();
+      if (o.scorch !== false && now - sfScorch > 250) { sfScorch = now; p.add(sfHit, sfN, "scorch", 5.6 * sc); }
+      if (o.ground !== false && now - sfGround > 900) { sfGround = now; X(sfHit.x, sfHit.y, sfHit.z, "fire", 4.5, 2.8 * sc, shade); }
+    }
+
+    // ---- fireBreath: gọi MỖI FRAME khi đang phun ----
+    // o: { dt, length, front (độ dài đầu lửa đã lao tới), scale, spread, purple, hit (Vector3), normal, lite, ground, scorch }
+    function fireBreath(origin, dir, o = {}) {
+      const dt = Math.min(o.dt || 1 / 60, 0.1), len = Math.max(1, o.length || 20), front = Math.max(1, Math.min(len, o.front == null ? len : o.front));
+      const gk = o.grow == null ? 1 : o.grow;   // 0..1: lửa đang bùng dần (ít hạt, hẹp hơn lúc mới phun)
+      const sc = o.scale || 1, spread = (o.spread || 1) * sc * (0.6 + 0.4 * gk), lite = !!o.lite, dens = (lite ? 0.55 : 1) * (0.2 + 0.8 * gk);
+      sfPur = !!o.purple;
+      sfFwd.copy(dir).normalize();
+      sfBasis(sfFwd);
+      sfIdle = 0;
+      sfTime += dt;
+      const shade = m(origin, null), flick = 0.85 + 0.15 * Math.sin(sfTime * 71 + 1.3) + 0.06 * Math.sin(sfTime * 29);
+      const rad = (s) => (0.28 + 0.1 * s) * spread;                          // bán kính thân lửa tại khoảng cách s
+      // (1) lobe lửa chảy dọc thân
+      for (let k = sfCount(dt * (110 + 6 * front) * dens); k > 0; k--) {
+        const s = front * Math.pow(ht(), 1.2), f = s / len, r = rad(s), core = ht() < 0.38;
+        const ang = ht() * 6.283, ca = Math.cos(ang), sa = Math.sin(ang);
+        sfV.set(sfR.x * ca + sfU.x * sa, sfR.y * ca + sfU.y * sa, sfR.z * ca + sfU.z * sa);
+        const off = r * (core ? 0.18 : 0.7) * Math.sqrt(ht()), out = Ze(0.2, 1.4) * (1 + s * 0.05), sp = Ze(15, 32) * (core ? 1.15 : 1);
+        sfColor(f, core);
+        sfLobe(origin.x + sfFwd.x * s + sfV.x * off, origin.y + sfFwd.y * s + sfV.y * off, origin.z + sfFwd.z * s + sfV.z * off,
+          sfV.x * out + sfFwd.x * sp, sfV.y * out + sfFwd.y * sp, sfV.z * out + sfFwd.z * sp,
+          core ? Ze(0.22, 0.38) : Ze(0.4, 0.75), (core ? 0.5 : 0.7) * sc + r * 0.55, (core ? 1.1 : 1.6) * sc + r * 1.25,
+          sfC[0], sfC[1], sfC[2], 0.6 + 2.2 * f, shade, core ? 1.2 : 1.6);
+      }
+      // (2) glow additive (bloom)
+      for (let k = sfCount(dt * (36 + 2 * front) * dens); k > 0; k--) {
+        const s = front * Math.pow(ht(), 1.1), f = s / len, r = rad(s), ang = ht() * 6.283, ca = Math.cos(ang), sa = Math.sin(ang), off = r * 0.5 * ht(), sp = Ze(14, 26), fk = 1 - 0.5 * f;
+        sfGlow(origin.x + sfFwd.x * s + (sfR.x * ca + sfU.x * sa) * off, origin.y + sfFwd.y * s + (sfR.y * ca + sfU.y * sa) * off, origin.z + sfFwd.z * s + (sfR.z * ca + sfU.z * sa) * off,
+          sfFwd.x * sp, sfFwd.y * sp, sfFwd.z * sp, Ze(0.2, 0.4), 0.9 * sc + r * 0.7, 2 * sc + r * 1.6,
+          2.8 * fk, 1.2 * fk, 0.25 * fk, 1.4);
+      }
+      // (3) lõi trắng nóng sát miệng
+      if (!lite) for (let k = sfCount(dt * 60); k > 0; k--) {
+        const s = Math.min(front, 14) * Math.pow(ht(), 1.5), ang = ht() * 6.283, off = 0.12 * sc * ht(), sp = Ze(30, 45);
+        sfGlow(origin.x + sfFwd.x * s + (sfR.x * Math.cos(ang) + sfU.x * Math.sin(ang)) * off, origin.y + sfFwd.y * s + (sfR.y * Math.cos(ang) + sfU.y * Math.sin(ang)) * off,
+          origin.z + sfFwd.z * s + (sfR.z * Math.cos(ang) + sfU.z * Math.sin(ang)) * off, sfFwd.x * sp, sfFwd.y * sp, sfFwd.z * sp,
+          Ze(0.1, 0.2), 0.5 * sc, 1.2 * sc, 6, 4.6, 2.2, 0.5);
+      }
+      // (4) tàn lửa + tia lửa văng ra khỏi thân
+      for (let k = sfCount(dt * (40 + 1.5 * front) * dens); k > 0; k--) {
+        const s = front * ht(), r = rad(s), ang = ht() * 6.283, ca = Math.cos(ang), sa = Math.sin(ang), out = Ze(2, 9), sp = Ze(8, 30);
+        sfV.set(sfR.x * ca + sfU.x * sa, sfR.y * ca + sfU.y * sa, sfR.z * ca + sfU.z * sa);
+        sfEmber(origin.x + sfFwd.x * s + sfV.x * r * 0.5, origin.y + sfFwd.y * s + sfV.y * r * 0.5, origin.z + sfFwd.z * s + sfV.z * r * 0.5,
+          sfV.x * out + sfFwd.x * sp, sfV.y * out + sfFwd.y * sp, sfV.z * out + sfFwd.z * sp, Ze(1.1, 2.4), 0.09 * sc, 1);
+      }
+      for (let k = sfCount(dt * 55 * dens); k > 0; k--) {
+        const s = front * ht(), r = rad(s), ang = ht() * 6.283, ca = Math.cos(ang), sa = Math.sin(ang), out = Ze(6, 20) * sc, sp = Ze(-4, 16);
+        sfV.set(sfR.x * ca + sfU.x * sa, sfR.y * ca + sfU.y * sa, sfR.z * ca + sfU.z * sa);
+        sfSpark(origin.x + sfFwd.x * s + sfV.x * r * 0.6, origin.y + sfFwd.y * s + sfV.y * r * 0.6, origin.z + sfFwd.z * s + sfV.z * r * 0.6,
+          sfV.x * out + sfFwd.x * sp, sfV.y * out + sfFwd.y * sp + 1.5, sfV.z * out + sfFwd.z * sp, Ze(0.25, 0.7), 0.08 * sc, 4, 8, 4, 0.8);
+      }
+      // (5) khói đen ở nửa sau thân và đuôi (lửa thật luôn có muội)
+      for (let k = sfCount(dt * (10 + 0.7 * front) * dens); k > 0; k--) {
+        const s = front * Ze(0.35, 1), r = rad(s), ang = ht() * 6.283, ca = Math.cos(ang), sa = Math.sin(ang), g = Ze(0.035, 0.07), off = r * Ze(0.5, 1.1);
+        sfSmoke(origin.x + sfFwd.x * s + (sfR.x * ca + sfU.x * sa) * off, origin.y + sfFwd.y * s + (sfR.y * ca + sfU.y * sa) * off, origin.z + sfFwd.z * s + (sfR.z * ca + sfU.z * sa) * off,
+          sfFwd.x * Ze(5, 12) + (ht() - 0.5), sfFwd.y * Ze(5, 12) + Ze(0.8, 2), sfFwd.z * Ze(5, 12) + (ht() - 0.5),
+          Ze(1.6, 2.8), 1.2 * sc + r * 0.5, Ze(3.5, 5.5) * sc + r * 2, g, 0.5, 0.9, shade);
+      }
+      if (lite) return;
+      // (6) miệng: flare + khói rỉ ra từ hàm
+      sfFlare(origin.x + sfFwd.x * 0.4, origin.y + sfFwd.y * 0.4, origin.z + sfFwd.z * 0.4, 0.07, 2.6 * sc, 4.4 * sc,
+        9 * flick, 4.6 * flick, 1.1 * flick);
+      for (let k = sfCount(dt * 8); k > 0; k--) {
+        const g = Ze(0.035, 0.07);
+        ro(sfFwd, 1.6, sfP);
+        sfSmoke(origin.x, origin.y, origin.z, sfP.x * Ze(2, 6), sfP.y * Ze(2, 6) + Ze(0.5, 1.5), sfP.z * Ze(2, 6), Ze(1.2, 2), 0.7 * sc, Ze(2, 3.4) * sc, g, 0.5, 0.8, shade);
+      }
+      // (7) heat haze dọc thân
+      const hz = hazeState();
+      if (hz) { hz.ampT = 1; hz.a.copy(origin); hz.b.copy(origin).addScaledVector(sfFwd, front); hz.width = 2.2 * spread + 0.6; }
+      // (8) 3 đèn động nhấp nháy: miệng / giữa thân / điểm chạm (o.light === 0: tắt hẳn, dùng cho lửa đỏ)
+      if (o.light === 0) {
+        for (let k = 0; k < 3; k++) if (sfLights[k]) { sfLights[k].release(); sfLights[k] = null; }
+      } else {
+        sfLight(0, origin.x + sfFwd.x * 3, origin.y + sfFwd.y * 3, origin.z + sfFwd.z * 3, true, flick * (0.3 + 0.7 * gk), 36, 300);
+        const mid = Math.min(front * 0.5, 22);
+        sfLight(1, origin.x + sfFwd.x * mid, origin.y + sfFwd.y * mid, origin.z + sfFwd.z * mid, false, flick * (0.3 + 0.7 * gk), 50, 330);
+        if (o.hit) sfLight(2, o.hit.x, o.hit.y + 0.7, o.hit.z, false, 0.75 + 0.25 * Math.sin(sfTime * 53), 40, 520);
+        else if (sfLights[2]) { sfLights[2].release(); sfLights[2] = null; }
+      }
+      // (9) chỗ chạm
+      if (o.hit) fireSplash(o.hit, o.normal, { dt, scale: sc, ground: o.ground, scorch: o.scorch, purple: sfPur });
+    }
+
+    // ---- fireBurst: phát nổ lửa lúc bắt đầu phun ----
+    function fireBurst(origin, dir, o = {}) {
+      const sc = o.scale || 1, shade = m(origin, null);
+      sfPur = !!o.purple;
+      sfFwd.copy(dir).normalize();
+      sfBasis(sfFwd);
+      for (let k = 0; k < 36; k++) {
+        ro(sfFwd, 0.55, sfP);
+        const sp = Ze(22, 60);
+        sfColor(0, true);
+        sfLobe(origin.x + sfFwd.x * 0.5, origin.y + sfFwd.y * 0.5, origin.z + sfFwd.z * 0.5, sfP.x * sp, sfP.y * sp, sfP.z * sp,
+          Ze(0.3, 0.6), 1.2 * sc, Ze(3.4, 4.6) * sc, sfC[0], sfC[1], sfC[2], 1.0, shade, 1.3);
+      }
+      for (let k = 0; k < 30; k++) {
+        ro(sfFwd, 1.6, sfP);
+        const sp = Ze(8, 26);
+        sfLobe(origin.x, origin.y, origin.z, sfP.x * sp, sfP.y * sp, sfP.z * sp, Ze(0.35, 0.7), 1.2 * sc, Ze(3.8, 5.4) * sc, 7.4, 3.4, 0.7, 1.4, shade, 1.5);
+      }
+      for (let k = 0; k < 70; k++) {
+        ro(sfFwd, 1.2, sfP);
+        const sp = Ze(15, 55);
+        sfSpark(origin.x, origin.y, origin.z, sfP.x * sp, sfP.y * sp + 1, sfP.z * sp, Ze(0.3, 0.9), 0.09 * sc, 5, 9, 4.4, 0.9);
+      }
+      for (let k = 0; k < 24; k++) {
+        ro(sfFwd, 1.5, sfP);
+        const sp = Ze(3, 14);
+        sfEmber(origin.x, origin.y, origin.z, sfP.x * sp, sfP.y * sp, sfP.z * sp, Ze(1.2, 2.6), 0.1 * sc, 1);
+      }
+      for (let k = 0; k < 8; k++) {
+        const g = Ze(0.035, 0.07);
+        ro(sfFwd, 2.2, sfP);
+        sfSmoke(origin.x, origin.y, origin.z, sfP.x * Ze(3, 9), sfP.y * Ze(3, 9) + 1, sfP.z * Ze(3, 9), Ze(1.6, 2.6), 1.2 * sc, Ze(4, 6) * sc, g, 0.55, 0.9, shade);
+      }
+      sfFlare(origin.x + sfFwd.x * 0.6, origin.y + sfFwd.y * 0.6, origin.z + sfFwd.z * 0.6, 0.2, 4 * sc, 13 * sc, 12, 6.5, 1.8);
+      if (o.light !== 0) b(origin, sfPur ? 0xa468ff : 0xff8a30, 1800, 90, 0.12);
+    }
+
+    // ---- fireCharge: nạp lửa (gọi mỗi frame, pr 0..1) ----
+    function fireCharge(origin, pr, o = {}) {
+      const dt = Math.min(o.dt || 1 / 60, 0.1), r = o.radius || 1;
+      sfPur = !!o.purple;
+      sfIdle = 0;
+      sfTime += dt;
+      if (o.aim && o.aim.isVector3) sfFwd.copy(o.aim).normalize(); else sfFwd.set(1, 0, 0);
+      const hz = hazeState();
+      if (hz) { hz.ampT = 0.2 + 0.55 * pr; hz.a.copy(origin); hz.b.copy(origin); hz.width = r * 1.8 + 0.8; }
+      const shade = m(origin, null), flick = 0.85 + 0.15 * Math.sin(sfTime * 61);
+      // lửa bị hút xoáy vào miệng
+      for (let k = sfCount(dt * (18 + 140 * pr)); k > 0; k--) {
+        sfV.set(ht() - 0.5, ht() - 0.5, ht() - 0.5).normalize();
+        const R = Ze(2.2, 3.5 + 3.5 * pr), sp = Ze(7, 16);
+        sfQ.crossVectors(sfV, sfFwd);
+        const sw = Ze(3, 9);
+        sfLobe(origin.x + sfV.x * R, origin.y + sfV.y * R, origin.z + sfV.z * R,
+          -sfV.x * sp + sfQ.x * sw, -sfV.y * sp + sfQ.y * sw, -sfV.z * sp + sfQ.z * sw,
+          Ze(0.18, 0.35), 0.45 + 0.3 * pr, 0.12, 8, 3.6, 0.8, 0, shade, 1.0);
+      }
+      // tàn lửa nhỏ bắn ra từ than hồng
+      for (let k = sfCount(dt * (6 + 60 * pr)); k > 0; k--) {
+        sfV.set(ht() - 0.5, ht() - 0.5, ht() - 0.5).normalize();
+        const sp = Ze(5, 16) * (0.4 + pr);
+        sfSpark(origin.x + sfV.x * r, origin.y + sfV.y * r, origin.z + sfV.z * r, sfV.x * sp, sfV.y * sp, sfV.z * sp, Ze(0.15, 0.4), 0.06, 2, 8, 3.6, 0.8);
+      }
+      // khói rỉ ra từ hàm
+      for (let k = sfCount(dt * (6 + 22 * pr)); k > 0; k--) {
+        const g = Ze(0.035, 0.07);
+        sfV.set(ht() - 0.5, ht() * 0.4, ht() - 0.5);
+        sfSmoke(origin.x + sfV.x * r, origin.y + sfV.y * r, origin.z + sfV.z * r, sfV.x * Ze(1, 3), Ze(1, 3), sfV.z * Ze(1, 3), Ze(1.2, 2.2), 0.5 + 0.4 * r, Ze(1.8, 3) + 0.8 * r, g, 0.5, 0.9, shade);
+      }
+      // than hồng bùng sáng ở miệng
+      sfFlare(origin.x, origin.y, origin.z, 0.07, 0.8 * r + 0.3, 1.6 * r + 0.6, (3 + 6 * pr) * flick, (1.1 + 3.4 * pr) * flick, (0.2 + 0.8 * pr) * flick);
+      if (o.light !== 0) sfLight(0, origin.x, origin.y, origin.z, pr > 0.6, flick, 10 + 24 * pr, 25 + 260 * pr);
+    }
+
     // ===== M416 ICE FX =====
     // Sương băng = các hạt nước li ti lơ lửng: trắng ngả xanh, to, mờ, trôi chậm và CHÌM xuống (khí lạnh nặng hơn không khí).
     const ICE = {
@@ -3937,7 +4250,9 @@ void main() {
       jetIdle += ee;
       if (jetLight && jetIdle > 0.12) { jetLight.release(); jetLight = null; jetAcc.fill(0); }
       beamIdle += ee;
-      { const hz = hazeState(); if (hz) hz.amount += ((beamIdle < 0.12 ? hz.ampT : 0) - hz.amount) * Math.min(1, ee * 10); }
+      sfIdle += ee;
+      if (sfIdle > 0.12) { for (let k = 0; k < 3; k++) if (sfLights[k]) { sfLights[k].release(); sfLights[k] = null; } }
+      { const hz = hazeState(); if (hz) hz.amount += (((beamIdle < 0.12 || sfIdle < 0.12) ? hz.ampT : 0) - hz.amount) * Math.min(1, ee * 10); }
       if (beamIdle > 0.12) { for (let k = 0; k < 2; k++) if (beamLights[k]) { beamLights[k].release(); beamLights[k] = null; } beamAcc.fill(0); }
       let B = i.camera ? i.camera.position : Es.set(0, 0, 0);
       (r.begin(),
@@ -3956,6 +4271,7 @@ void main() {
       jetLight && (jetLight.release(), (jetLight = null));
       { const hz = hazeState(); if (hz) hz.amount = 0; }
       for (let k = 0; k < 2; k++) beamLights[k] && (beamLights[k].release(), (beamLights[k] = null));
+      for (let k = 0; k < 3; k++) sfLights[k] && (sfLights[k].release(), (sfLights[k] = null));
       (r.begin(), r.end(), a.begin(), a.end());
     }
     return {
@@ -3966,6 +4282,10 @@ void main() {
       flameJet,
       beamJet,
       beamCharge,
+      fireBreath,
+      fireCharge,
+      fireBurst,
+      fireSplash,
       update: ue,
       clear: me,
       muzzleFlash: j,
@@ -6698,11 +7018,12 @@ void main() {
       const clip = key === "lowHealth" ? lowHealthVoice : key === "purple" ? gigaDuoVoice : handlerAudio[key];
       if (!o() || !clip) return;
       if (!handlerBuffers.has(key)) {
-        let samples = new Int16Array(assetBytes(clip.pcm));
-        // The low-health recording switches from the Handler to the player at sample 70736.
-        if (key === "lowHealth") samples = samples.subarray(0, 70736);
+        const samples = new Int16Array(assetBytes(clip.pcm));
         const buffer = e.createBuffer(1, samples.length, 24000);
-        buffer.getChannelData(0).set(Float32Array.from(samples, sample => sample / 32768));
+        buffer.getChannelData(0).set(Float32Array.from(samples, (sample, index) => {
+  const gain = key === "lowHealth" && index >= 70736 ? 0.7 : 1;
+  return Math.max(-1, Math.min(1, sample * gain / 32768));
+}));
         handlerBuffers.set(key, buffer);
       }
       handlerVoice = { buffer: handlerBuffers.get(key), offset: 0, source: null };
@@ -8801,7 +9122,7 @@ void main() {
           }
           return null;
         },
-        enemyShot(n, s, { damage: o = 6, range: r = 200, targetPlayer, playerDamageBonus = 0 } = {}) {
+        enemyShot(n, s, { damage: o = 6, range: r = 200, targetPlayer } = {}) {
           const physicsHit = i.physics.raycast(n, s, r);
           const a = i.level?.raycastArena?.(n, s, physicsHit?.dist ?? r) || physicsHit;
           let l = a ? a.dist : r,
@@ -8816,7 +9137,7 @@ void main() {
               zf.copy(n).addScaledVector(s, h);
               let f = Math.abs(zf.y - (c.pos.y + 0.95));
               if (Math.hypot(zf.x - c.pos.x, zf.z - c.pos.z) < 0.38 && f < 0.95)
-                return (c.damage(o + playerDamageBonus, n), !0);
+                return (c.damage(o, n), !0);
             }
           }
           if (woodHit) {
